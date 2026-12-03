@@ -3,7 +3,7 @@
 [![CI](https://github.com/aacero/strata-tui/actions/workflows/ci.yml/badge.svg)](https://github.com/aacero/strata-tui/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
-[![asciinema demo](https://img.shields.io/badge/asciinema-demo-39c5cf?logo=asciinema&logoColor=white)](https://asciinema.org/a/LCBZaOAGYrsFHmcG)
+[![asciinema demo](https://img.shields.io/badge/asciinema-demo-39c5cf?logo=asciinema&logoColor=white)](https://asciinema.org/a/1275666)
 
 Real-time terminal dashboard for monitoring one or many [**Strata**](https://github.com/Niko1221/Strata) inference servers over HTTP — with a multi-server **Fleet Overview**, single-screen Strata internals (`dflash2` speculation, Conversation KV cache, MoE expert cache, live thinking/answering tail, seeded sparklines), and native **AMD Strix Halo / AMDGPU** unified GTT pool & clock telemetry.
 
@@ -13,9 +13,9 @@ Try the interactive TUI right now with zero Strata servers required (`--demo` si
 uvx --from git+https://github.com/aacero/strata-tui.git strata-tui --demo
 ```
 
-[![strata-tui animated demo](docs/media/demo.gif)](https://asciinema.org/a/LCBZaOAGYrsFHmcG)
+[![strata-tui animated demo](docs/media/demo.gif)](https://asciinema.org/a/1275666)
 
-*Click the GIF or [watch the interactive terminal recording on asciinema](https://asciinema.org/a/LCBZaOAGYrsFHmcG).*
+*Click the GIF or [watch the interactive terminal recording on asciinema](https://asciinema.org/a/1275666).*
 
 <details>
 <summary><b>High-resolution static screenshots (Fleet Overview & Node View)</b></summary>
