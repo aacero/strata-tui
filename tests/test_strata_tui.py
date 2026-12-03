@@ -429,3 +429,81 @@ async def test_multi_server_fleet_navigation() -> None:
         assert app._selected == 0
         await pilot.press("0")
         assert app._selected is None
+
+
+@pytest.mark.asyncio
+async def test_discrete_gpu_vram_bar_and_mixed_fleet() -> None:
+    """Verify discrete GPUs (e.g. RTX 4090 24 GiB) render VRAM bar cleanly without gpu-agent."""
+    from rich.console import Console
+
+    strix = _sample_snapshot()
+    strix.server_name = "strix-box"
+    strix.gpu_source = "gpu-agent"
+
+    rtx = StrataSnapshot(
+        url="http://100.64.0.12:8081",
+        server_name="rtx-box",
+        gpu_source="strata",
+        connected=True,
+        sampled_at=strix.sampled_at,
+        engine={
+            "model": "qwen3.6-35b-a3b-ud-q4_k_xl",
+            "version": "0.1.63",
+            "max_context": 65536,
+            "kv": "int8",
+            "drafting": "dflash2",
+            "vram_free_mib": 4608,
+        },
+        live={"state": "generating", "phase": "answering", "tok_s": 112.4, "queued": 0},
+        status={"busy": True, "phase": "answering", "tail": "Streaming response from RTX 4090..."},
+        v1_status={"uptime_s": 3600},
+        hardware={
+            "gpu_util": 94,
+            "gpu_temp": 66.0,
+            "gpu_power": 340.0,
+            "gpu_power_limit": 450.0,
+            "gpu_mem_used": int(19.5 * (1024**3)),
+            "gpu_mem_total": int(24.0 * (1024**3)),
+            "gpu_pcie_gen": 4,
+            "gpu_pcie_width": 16,
+            "cpu": 14.0,
+            "ram_used": int(28.0 * (1024**3)),
+            "ram_total": int(64.0 * (1024**3)),
+        },
+        hardware_static={
+            "gpu_name": "NVIDIA GeForce RTX 4090",
+            "cpu_name": "AMD Ryzen 9 7950X",
+            "cores": 16,
+            "threads": 32,
+        },
+        totals={"requests": 42, "prompt_tokens": 120000, "output_tokens": 52000},
+        hist_tok_s=[98.0, 108.5, 112.4],
+        hist_gpu_util=[90.0, 94.0, 94.0],
+        hist_gpu_temp=[64.0, 65.0, 66.0],
+        hist_gpu_power=[320.0, 335.0, 340.0],
+        hist_ram_gib=[27.5, 28.0, 28.0],
+    )
+
+    servers = [
+        ServerConfig(name="strix-box", url=strix.url, gpu_agent="http://100.64.0.10:8089"),
+        ServerConfig(name="rtx-box", url=rtx.url),
+    ]
+    app = StrataDashboardApp(servers=servers, interval=60.0)
+
+    async def fake_poll_all() -> list[StrataSnapshot]:
+        return [strix, rtx]
+
+    app._fleet.poll_all = fake_poll_all  # type: ignore[method-assign]
+
+    async with app.run_test(size=(150, 44)) as pilot:
+        await pilot.pause(0.1)
+        # Switch to rtx-box (#2) and inspect rendered hardware panel
+        await pilot.press("2")
+        await pilot.pause(0.05)
+        console = Console(width=150, height=44, record=True)
+        console.print(app.screen._compositor)
+        text = console.export_text()
+        assert "NVIDIA GeForce RTX 4090" in text
+        assert "VRAM" in text
+        assert "19.5 GiB / 24.0 GiB" in text
+        assert "Carveout" not in text

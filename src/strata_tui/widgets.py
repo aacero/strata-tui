@@ -496,7 +496,25 @@ class HardwarePanel(Static):
             out.append(f"   {float(power):.1f}{lim_str}", style="#d29922")
         out.append("\n\n")
 
-        # GTT Unified Pool (sysfs)
+        # GPU Memory: GTT unified pool (AMDGPU sysfs/agent) vs discrete VRAM vs APU carveout
+        vram_u = (
+            sysfs.vram_used_bytes
+            if (sysfs and sysfs.vram_used_bytes is not None)
+            else hw.get("gpu_mem_used")
+        )
+        vram_t = (
+            sysfs.vram_total_bytes
+            if (sysfs and sysfs.vram_total_bytes is not None)
+            else hw.get("gpu_mem_total")
+        )
+        vfree = snap.engine.get("vram_free_mib")
+        is_discrete_vram = (
+            (sysfs is None or sysfs.gtt_total_bytes is None)
+            and vram_u is not None
+            and vram_t is not None
+            and float(vram_t) > 2 * (1024**3)
+        )
+
         if sysfs and sysfs.gtt_used_bytes is not None and sysfs.gtt_total_bytes:
             gtt_pct = (sysfs.gtt_used_bytes / sysfs.gtt_total_bytes) * 100.0
             out.append("GTT     ", style="#8b949e")
@@ -506,10 +524,22 @@ class HardwarePanel(Static):
                 style="bold #e6edf3",
             )
             out.append(f" ({gtt_pct:.1f}%)\n", style="#8b949e")
+        elif is_discrete_vram:
+            vram_pct = (float(vram_u) / float(vram_t)) * 100.0
+            out.append("VRAM    ", style="#8b949e")
+            out.append(render_bar(vram_pct, 18), style=_pct_color(vram_pct, 80, 93))
+            out.append(
+                f" {fmt_bytes_gib(vram_u)} / {fmt_bytes_gib(vram_t)}",
+                style="bold #e6edf3",
+            )
+            out.append(f" ({vram_pct:.1f}%)\n", style="#8b949e")
         else:
-            vfree = snap.engine.get("vram_free_mib")
             out.append("GPU Mem ", style="#8b949e")
-            out.append(f"Engine free: {fmt_mib_auto(vfree)} (sysfs unavailable)\n", style="#8b949e")
+            if vfree is not None:
+                out.append(f"Strata free: {fmt_mib_auto(vfree)}", style="bold #39c5cf")
+                out.append(" (add gpu-agent for APU GTT)\n", style="#6e7681")
+            else:
+                out.append("—\n", style="#6e7681")
 
         # System RAM
         ram_used = hw.get("ram_used")
@@ -526,29 +556,25 @@ class HardwarePanel(Static):
         else:
             out.append("—\n", style="#6e7681")
 
-        # UMA Carveout + Engine Free VRAM/GTT
-        vram_u = (
-            sysfs.vram_used_bytes
-            if (sysfs and sysfs.vram_used_bytes is not None)
-            else hw.get("gpu_mem_used")
-        )
-        vram_t = (
-            sysfs.vram_total_bytes
-            if (sysfs and sysfs.vram_total_bytes is not None)
-            else hw.get("gpu_mem_total")
-        )
-        vfree = snap.engine.get("vram_free_mib")
-        out.append("Carveout", style="#8b949e")
-        if vram_u is not None and vram_t:
-            out.append(
-                f" {float(vram_u) / (1024**2):.0f}/{float(vram_t) / (1024**2):.0f} MiB",
-                style="#c9d1d9",
-            )
+        # Secondary memory line: Carveout + Strata Free (for APU) or Strata Free (for discrete)
+        if is_discrete_vram:
+            out.append("Free    ", style="#8b949e")
+            if vfree is not None:
+                out.append(f"Strata VRAM free {fmt_mib_auto(vfree)}", style="bold #39c5cf")
+            else:
+                out.append("—", style="#6e7681")
         else:
-            out.append(" —", style="#6e7681")
-        if vfree is not None:
-            out.append("   Strata Free ", style="#8b949e")
-            out.append(f"{fmt_mib_auto(vfree)}", style="bold #39c5cf")
+            out.append("Carveout", style="#8b949e")
+            if vram_u is not None and vram_t:
+                out.append(
+                    f" {float(vram_u) / (1024**2):.0f}/{float(vram_t) / (1024**2):.0f} MiB",
+                    style="#c9d1d9",
+                )
+            else:
+                out.append(" —", style="#6e7681")
+            if vfree is not None:
+                out.append("   Strata Free ", style="#8b949e")
+                out.append(f"{fmt_mib_auto(vfree)}", style="bold #39c5cf")
         out.append("\n\n")
 
         # CPU + Disk I/O
@@ -820,6 +846,8 @@ class FleetHardwareCard(Static):
         powers: list[float] = []
         gtt_used = 0
         gtt_total = 0
+        vram_used = 0.0
+        vram_total = 0.0
         ram_used = 0.0
         ram_total = 0.0
 
@@ -838,6 +866,13 @@ class FleetHardwareCard(Static):
             if sysfs and sysfs.gtt_used_bytes is not None and sysfs.gtt_total_bytes:
                 gtt_used += sysfs.gtt_used_bytes
                 gtt_total += sysfs.gtt_total_bytes
+            elif (
+                hw.get("gpu_mem_used") is not None
+                and hw.get("gpu_mem_total") is not None
+                and float(hw["gpu_mem_total"]) > 2 * (1024**3)
+            ):
+                vram_used += float(hw["gpu_mem_used"])
+                vram_total += float(hw["gpu_mem_total"])
             if hw.get("ram_used") is not None and hw.get("ram_total"):
                 ram_used += float(hw["ram_used"])
                 ram_total += float(hw["ram_total"])
@@ -861,12 +896,25 @@ class FleetHardwareCard(Static):
         else:
             out.append("\n")
 
-        out.append("GTT     ", style="#8b949e")
-        if gtt_total > 0:
+        if gtt_total > 0 and vram_total > 0:
+            comb_u = gtt_used + vram_used
+            comb_t = gtt_total + vram_total
+            pct = comb_u / comb_t * 100.0
+            out.append("GPU Mem ", style="#8b949e")
+            out.append(f"{fmt_bytes_gib(comb_u)} / {fmt_bytes_gib(comb_t)}", style="bold #e6edf3")
+            out.append(f" ({pct:.0f}%)\n", style="#8b949e")
+        elif gtt_total > 0:
             pct = gtt_used / gtt_total * 100.0
+            out.append("GTT     ", style="#8b949e")
             out.append(f"{fmt_bytes_gib(gtt_used)} / {fmt_bytes_gib(gtt_total)}", style="bold #e6edf3")
             out.append(f" ({pct:.0f}%)\n", style="#8b949e")
+        elif vram_total > 0:
+            pct = vram_used / vram_total * 100.0
+            out.append("VRAM    ", style="#8b949e")
+            out.append(f"{fmt_bytes_gib(vram_used)} / {fmt_bytes_gib(vram_total)}", style="bold #e6edf3")
+            out.append(f" ({pct:.0f}%)\n", style="#8b949e")
         else:
+            out.append("GTT     ", style="#8b949e")
             out.append("— (enable gpu-agent for remote GTT)\n", style="#6e7681")
 
         out.append("Sys RAM ", style="#8b949e")

@@ -19,7 +19,6 @@ from strata_tui.models import (
     CompletedRequest,
     StrataSnapshot,
     fmt_age,
-    fmt_bytes_gib,
     fmt_duration,
     fmt_mib_auto,
 )
@@ -168,7 +167,7 @@ class StrataDashboardApp(App[None]):
             "GPU%",
             "Temp",
             "Power",
-            "GTT / Free",
+            "GPU Mem",
             "RAM",
             "Draft%",
             "Reuse%",
@@ -329,6 +328,15 @@ class StrataDashboardApp(App[None]):
 
             if sysfs and sysfs.gtt_used_bytes is not None and sysfs.gtt_total_bytes:
                 gtt_s = f"{sysfs.gtt_used_bytes/(1024**3):.0f}/{sysfs.gtt_total_bytes/(1024**3):.0f}G"
+            elif (
+                hw.get("gpu_mem_used") is not None
+                and hw.get("gpu_mem_total") is not None
+                and float(hw["gpu_mem_total"]) > 2 * (1024**3)
+            ):
+                gtt_s = (
+                    f"{float(hw['gpu_mem_used'])/(1024**3):.1f}/"
+                    f"{float(hw['gpu_mem_total'])/(1024**3):.0f}G"
+                )
             else:
                 vfree = snap.engine.get("vram_free_mib")
                 gtt_s = f"free {fmt_mib_auto(vfree)}" if vfree is not None else "—"

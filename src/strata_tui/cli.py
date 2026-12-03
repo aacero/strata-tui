@@ -183,6 +183,7 @@ def _print_single_once(snap: StrataSnapshot) -> int:
     )
 
     sysfs = snap.sysfs_gpu
+    hw = snap.hardware
     if sysfs and sysfs.gtt_used_bytes is not None and sysfs.gtt_total_bytes:
         pct = (sysfs.gtt_used_bytes / sysfs.gtt_total_bytes) * 100.0
         gtt_str = f"{fmt_bytes_gib(sysfs.gtt_used_bytes)} / {fmt_bytes_gib(sysfs.gtt_total_bytes)} ({pct:.1f}%)"
@@ -197,10 +198,23 @@ def _print_single_once(snap: StrataSnapshot) -> int:
             extras.append(f"{sysfs.sclk_mhz:.0f}MHz")
         extras.append(f"via {snap.gpu_source}")
         tbl.add_row("GPU / GTT", gtt_str + " · " + " · ".join(extras))
+    elif (
+        hw.get("gpu_mem_used") is not None
+        and hw.get("gpu_mem_total") is not None
+        and float(hw["gpu_mem_total"]) > 2 * (1024**3)
+    ):
+        pct = (float(hw["gpu_mem_used"]) / float(hw["gpu_mem_total"])) * 100.0
+        vram_str = f"{fmt_bytes_gib(hw['gpu_mem_used'])} / {fmt_bytes_gib(hw['gpu_mem_total'])} ({pct:.1f}%)"
+        extras = []
+        if hw.get("gpu_util") is not None:
+            extras.append(f"{float(hw['gpu_util']):.0f}% util")
+        if hw.get("gpu_temp") is not None:
+            extras.append(f"{float(hw['gpu_temp']):.1f}°C")
+        if hw.get("gpu_power") is not None:
+            extras.append(f"{float(hw['gpu_power']):.1f}W")
+        tbl.add_row("GPU / VRAM", vram_str + (" · " + " · ".join(extras) if extras else ""))
     elif snap.engine.get("vram_free_mib") is not None:
         tbl.add_row("GPU Mem Free", f"{fmt_mib_auto(snap.engine.get('vram_free_mib'))} (via strata api)")
-
-    hw = snap.hardware
     if hw.get("ram_used") and hw.get("ram_total"):
         rpct = (float(hw["ram_used"]) / float(hw["ram_total"])) * 100.0
         tbl.add_row(
@@ -297,6 +311,12 @@ def _print_fleet_once(snapshots: list[StrataSnapshot]) -> int:
 
         if sysfs and sysfs.gtt_used_bytes is not None and sysfs.gtt_total_bytes:
             gtt = f"{sysfs.gtt_used_bytes/(1024**3):.1f}/{sysfs.gtt_total_bytes/(1024**3):.0f}G"
+        elif (
+            hw.get("gpu_mem_used") is not None
+            and hw.get("gpu_mem_total") is not None
+            and float(hw["gpu_mem_total"]) > 2 * (1024**3)
+        ):
+            gtt = f"{float(hw['gpu_mem_used'])/(1024**3):.1f}/{float(hw['gpu_mem_total'])/(1024**3):.0f}G"
         elif s.engine.get("vram_free_mib") is not None:
             gtt = f"free {fmt_mib_auto(s.engine.get('vram_free_mib'))}"
         else:
