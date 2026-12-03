@@ -52,6 +52,8 @@ Screen {
     width: 1fr;
     height: 100%;
     border: round #30363d;
+    border-title-color: #8b949e;
+    border-title-style: bold;
     background: #161b22;
     padding: 0 1;
 }
@@ -64,6 +66,8 @@ Screen {
     height: 1fr;
     min-height: 9;
     border: round #30363d;
+    border-title-color: #8b949e;
+    border-title-style: bold;
     background: #161b22;
     padding: 0 1;
 }
@@ -76,6 +80,8 @@ Screen {
 #fleet-activity {
     height: 9;
     border: round #30363d;
+    border-title-color: #8b949e;
+    border-title-style: bold;
     background: #161b22;
     padding: 0 1;
     overflow-y: auto;
@@ -109,6 +115,8 @@ Screen {
     width: 1fr;
     height: 100%;
     border: round #30363d;
+    border-title-color: #8b949e;
+    border-title-style: bold;
     background: #161b22;
     padding: 0 1;
 }
@@ -117,6 +125,8 @@ Screen {
     width: 1fr;
     height: 100%;
     border: round #30363d;
+    border-title-color: #8b949e;
+    border-title-style: bold;
     background: #161b22;
     padding: 0 1;
     margin-left: 1;
@@ -136,6 +146,8 @@ Screen {
     width: 1fr;
     height: 100%;
     border: round #30363d;
+    border-title-color: #8b949e;
+    border-title-style: bold;
     background: #161b22;
     padding: 0 1;
 }
@@ -144,6 +156,8 @@ Screen {
     width: 1fr;
     height: 100%;
     border: round #30363d;
+    border-title-color: #8b949e;
+    border-title-style: bold;
     background: #161b22;
     padding: 0 1;
     margin-left: 1;
@@ -210,6 +224,8 @@ Sparkline.spark-mem > .sparkline--max-color {
     width: 1fr;
     height: 100%;
     border: round #30363d;
+    border-title-color: #8b949e;
+    border-title-style: bold;
     background: #161b22;
     padding: 0 1;
 }
@@ -218,6 +234,8 @@ Sparkline.spark-mem > .sparkline--max-color {
     width: 1fr;
     height: 100%;
     border: round #30363d;
+    border-title-color: #8b949e;
+    border-title-style: bold;
     background: #161b22;
     padding: 0 1;
     margin-left: 1;
@@ -227,6 +245,8 @@ Sparkline.spark-mem > .sparkline--max-color {
     width: 1fr;
     height: 100%;
     border: round #30363d;
+    border-title-color: #8b949e;
+    border-title-style: bold;
     background: #161b22;
     padding: 0 1;
     margin-left: 1;
@@ -237,6 +257,8 @@ Sparkline.spark-mem > .sparkline--max-color {
     height: 1fr;
     min-height: 9;
     border: round #30363d;
+    border-title-color: #8b949e;
+    border-title-style: bold;
     background: #161b22;
     padding: 0 1;
 }

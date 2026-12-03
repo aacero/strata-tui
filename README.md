@@ -7,10 +7,10 @@
 Real-time terminal dashboard for monitoring one or many [**Strata**](https://github.com/Niko1221/Strata) inference servers over HTTP — with a multi-server **Fleet Overview**, single-screen Strata internals (`dflash2` speculation, Conversation KV cache, MoE expert cache, live thinking/answering tail, seeded sparklines), and native **AMD Strix Halo / AMDGPU** unified GTT pool & clock telemetry.
 
 ### Fleet Overview (`0` / `f`)
-![strata-tui Fleet Overview](docs/media/fleet-view.svg)
+![strata-tui Fleet Overview](docs/media/fleet-view.png)
 
 ### Single-Node Deep Dive (`1`–`9` or `Enter`)
-![strata-tui Node View](docs/media/node-view.svg)
+![strata-tui Node View](docs/media/node-view.png)
 
 ---
 

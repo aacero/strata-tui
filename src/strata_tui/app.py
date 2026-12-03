@@ -434,7 +434,7 @@ class StrataDashboardApp(App[None]):
 
             is_admitted = req.state == "admitted"
             state_txt = Text(
-                "▶ RUN" if is_admitted else "⏳ QUEUE",
+                "▶ RUN" if is_admitted else "◌ QUEUE",
                 style="bold #3fb950" if is_admitted else "bold #d29922",
             )
             age_ref = req.admitted_at if (is_admitted and req.admitted_at) else req.queued_at
