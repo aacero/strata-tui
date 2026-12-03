@@ -517,3 +517,29 @@ async def test_discrete_gpu_vram_bar_and_mixed_fleet() -> None:
         assert "VRAM" in text
         assert "19.5 GiB / 24.0 GiB" in text
         assert "Carveout" not in text
+
+
+@pytest.mark.asyncio
+async def test_demo_mode_runs_without_network() -> None:
+    app = StrataDashboardApp(demo=True, interval=0.5)
+    async with app.run_test(size=(148, 38)) as pilot:
+        await pilot.pause(0.15)
+        assert app._demo is True
+        assert app._selected is None
+        assert len(app._snapshots) == 3
+        assert [s.server_name for s in app._snapshots] == [
+            "strix-01",
+            "strix-02",
+            "rtx-workstation",
+        ]
+
+        # Navigate into node 1 and verify live simulated state
+        await pilot.press("enter")
+        await pilot.pause(0.05)
+        assert app._selected == 0
+        await pilot.press("tab")
+        await pilot.pause(0.05)
+        assert app._selected == 1
+        await pilot.press("tab")
+        await pilot.pause(0.05)
+        assert app._selected == 2

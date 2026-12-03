@@ -22,6 +22,7 @@ from strata_tui.config import (
     load_toml_config,
     parse_server_spec,
 )
+from strata_tui.demo import DemoFleetPoller
 from strata_tui.models import (
     StrataSnapshot,
     fmt_bytes_gib,
@@ -79,6 +80,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--once",
         action="store_true",
         help="Print a single Rich summary snapshot (or fleet table) and exit",
+    )
+    p.add_argument(
+        "--demo",
+        action="store_true",
+        help="Run with simulated 3-node fleet data (no Strata server required; safe for recordings)",
     )
 
     agent_grp = p.add_argument_group("gpu-agent mode (tiny read-only remote sysfs exporter)")
@@ -358,6 +364,20 @@ def main(argv: list[str] | None = None) -> None:
             port=args.agent_port,
             token_env=args.agent_token_env,
         )
+        return
+
+    if args.demo:
+        interval = max(0.25, min(30.0, args.interval if args.interval is not None else 1.0))
+        if args.once:
+            async def _run_demo_once() -> int:
+                async with DemoFleetPoller() as fleet:
+                    snaps = await fleet.poll_all()
+                return _print_fleet_once(snaps)
+
+            sys.exit(asyncio.run(_run_demo_once()))
+
+        app = StrataDashboardApp(demo=True, interval=interval)
+        app.run()
         return
 
     try:

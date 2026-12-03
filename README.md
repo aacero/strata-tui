@@ -6,11 +6,24 @@
 
 Real-time terminal dashboard for monitoring one or many [**Strata**](https://github.com/Niko1221/Strata) inference servers over HTTP — with a multi-server **Fleet Overview**, single-screen Strata internals (`dflash2` speculation, Conversation KV cache, MoE expert cache, live thinking/answering tail, seeded sparklines), and native **AMD Strix Halo / AMDGPU** unified GTT pool & clock telemetry.
 
-### Fleet Overview (`0` / `f`)
+### Live Demo
+Try the interactive TUI right now with zero Strata servers required (`--demo` simulates a 3-node Strix Halo + RTX 4090 fleet):
+```bash
+uvx --from git+https://github.com/aacero/strata-tui.git strata-tui --demo
+```
+
+![strata-tui animated demo](docs/media/demo.gif)
+
+<details>
+<summary><b>High-resolution static screenshots (Fleet Overview & Node View)</b></summary>
+
+#### Fleet Overview (`0` / `f`)
 ![strata-tui Fleet Overview](docs/media/fleet-view.png)
 
-### Single-Node Deep Dive (`1`–`9` or `Enter`)
+#### Single-Node Deep Dive (`1`–`9` or `Enter`)
 ![strata-tui Node View](docs/media/node-view.png)
+
+</details>
 
 ---
 
@@ -87,6 +100,13 @@ gpu_agent = "http://100.64.0.10:8089"  # optional: remote Strix Halo GTT + SCLK
 [[servers]]
 name = "rtx-box"
 url = "http://100.64.0.12:8081"        # discrete GPU: VRAM read directly from Strata /metrics
+```
+
+### Demo mode (no Strata server needed)
+Explore the full interactive Fleet & Node views with simulated data — also safe for recording screencasts or `asciinema` demos without exposing real hostnames or IPs:
+```bash
+strata-tui --demo
+strata-tui --demo --once
 ```
 
 ### One-shot CLI snapshot (`--once`)

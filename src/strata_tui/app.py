@@ -13,6 +13,7 @@ from textual.widgets import DataTable, Footer
 
 from strata_tui.client import FleetPoller
 from strata_tui.config import ServerConfig, infer_server_name
+from strata_tui.demo import DEMO_SERVERS, DemoFleetPoller
 from strata_tui.modals import EventsModal, HelpModal, RequestDetailModal
 from strata_tui.models import (
     ActiveRequest,
@@ -82,23 +83,30 @@ class StrataDashboardApp(App[None]):
         interval: float = 1.0,
         enable_sysfs: bool | None = None,
         gpu_agent_url: str | None = None,
+        demo: bool = False,
     ) -> None:
         super().__init__()
-        if servers:
-            self._servers = servers
+        self._demo = demo
+        if demo:
+            self._servers = list(DEMO_SERVERS)
+            self._fleet: FleetPoller | DemoFleetPoller = DemoFleetPoller(self._servers)
+            self._poller = None
         else:
-            self._servers = [
-                ServerConfig(
-                    name=infer_server_name(url),
-                    url=url.rstrip("/"),
-                    gpu_agent=gpu_agent_url.rstrip("/") if gpu_agent_url else None,
-                    enable_sysfs=enable_sysfs,
-                )
-            ]
+            if servers:
+                self._servers = servers
+            else:
+                self._servers = [
+                    ServerConfig(
+                        name=infer_server_name(url),
+                        url=url.rstrip("/"),
+                        gpu_agent=gpu_agent_url.rstrip("/") if gpu_agent_url else None,
+                        enable_sysfs=enable_sysfs,
+                    )
+                ]
+            self._fleet = FleetPoller(self._servers)
+            self._poller = self._fleet.pollers[0]
 
         self._interval = interval
-        self._fleet = FleetPoller(self._servers)
-        self._poller = self._fleet.pollers[0]  # convenience reference for single-node callers/tests
         self._paused = False
         self._poll_in_flight = False
         self._poll_timer: Timer | None = None
@@ -251,7 +259,7 @@ class StrataDashboardApp(App[None]):
 
     def _render_fleet(self, snapshots: list[StrataSnapshot]) -> None:
         self.query_one("#top-bar", TopBar).update_fleet(
-            snapshots, paused=self._paused, interval=self._interval
+            snapshots, paused=self._paused, interval=self._interval, demo=self._demo
         )
         self.query_one("#fleet-throughput-card", FleetThroughputCard).update_fleet(snapshots)
         self.query_one("#fleet-hw-card", FleetHardwareCard).update_fleet(snapshots)
@@ -390,7 +398,7 @@ class StrataDashboardApp(App[None]):
 
     def _render_snapshot(self, snap: StrataSnapshot) -> None:
         self.query_one("#top-bar", TopBar).update_snapshot(
-            snap, paused=self._paused, interval=self._interval
+            snap, paused=self._paused, interval=self._interval, demo=self._demo
         )
         self.query_one("#live-panel", LiveInferencePanel).update_snapshot(snap)
         self.query_one("#tail-panel", OutputTailPanel).update_snapshot(snap)

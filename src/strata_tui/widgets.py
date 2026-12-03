@@ -44,12 +44,15 @@ class TopBar(Static):
         *,
         paused: bool = False,
         interval: float = 1.0,
+        demo: bool = False,
     ) -> None:
         line1 = Text()
         line1.append("◆ STRATA MONITOR  ", style="bold #39c5cf")
 
         if paused:
             line1.append(" ⏸ PAUSED ", style="bold #0d1117 on #d29922")
+        elif demo:
+            line1.append(" ● DEMO ", style="bold #0d1117 on #a371f7")
         elif snap.connected:
             line1.append(" ● LIVE ", style="bold #0d1117 on #3fb950")
         else:
@@ -105,6 +108,7 @@ class TopBar(Static):
         *,
         paused: bool = False,
         interval: float = 1.0,
+        demo: bool = False,
     ) -> None:
         total = len(snapshots)
         online = [s for s in snapshots if s.connected]
@@ -122,6 +126,8 @@ class TopBar(Static):
         line1.append("◆ STRATA FLEET  ", style="bold #39c5cf")
         if paused:
             line1.append(" ⏸ PAUSED ", style="bold #0d1117 on #d29922")
+        elif demo:
+            line1.append(f" ● DEMO {len(online)}/{total} ", style="bold #0d1117 on #a371f7")
         elif len(online) == total and total > 0:
             line1.append(f" ● {len(online)}/{total} ONLINE ", style="bold #0d1117 on #3fb950")
         elif online:
