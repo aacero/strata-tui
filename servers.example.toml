@@ -1,0 +1,16 @@
+# Example multi-server configuration for strata-tui
+# Copy to: ~/.config/strata-tui/servers.toml
+
+interval = 1.0
+
+[[servers]]
+name = "alpaca"
+url = "http://100.64.0.10:8081"
+gpu_agent = "http://100.64.0.10:8089"  # optional: enables remote Strix Halo GTT + SCLK
+# api_key_env = "STRATA_API_KEY"        # optional: Bearer token env var for Strata
+# gpu_agent_token_env = "GPU_TOKEN"     # optional: Bearer token env var for gpu-agent
+
+[[servers]]
+name = "second-node"
+url = "http://100.64.0.11:8081"
+# Omit gpu_agent to monitor purely over Strata's built-in HTTP API (zero extra processes)

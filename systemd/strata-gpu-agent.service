@@ -1,0 +1,16 @@
+[Unit]
+Description=Strata GPU/GTT Sysfs Telemetry Agent (read-only)
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/acero/src/strata-tui
+ExecStart=/home/acero/src/strata-tui/.venv/bin/strata-tui --gpu-agent --agent-host 0.0.0.0 --agent-port 8089
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
