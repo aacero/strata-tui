@@ -177,7 +177,7 @@ class HelpModal(ModalScreen[None]):
             ("q / Ctrl+C", "Quit dashboard"),
             ("0 / f", "Fleet Overview (when monitoring 2+ servers)"),
             ("1 – 9", "Switch directly to server #1 – #9"),
-            ("[ / ]", "Previous / next server view"),
+            ("Tab / Shift+Tab", "Cycle next / previous view (also [ / ] or /)"),
             ("Space", "Pause / resume live polling"),
             ("r", "Force immediate refresh"),
             ("t", "Toggle Live Output Tail panel"),

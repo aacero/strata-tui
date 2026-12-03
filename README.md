@@ -130,7 +130,7 @@ systemctl --user enable --now strata-gpu-agent.service
 | --- | --- |
 | `0` / `f` | Fleet Overview (multi-server mode) |
 | `1` – `9` | Switch directly to server #1 – #9 |
-| `[` / `]` | Cycle previous / next view |
+| `Tab` / `Shift+Tab` | Cycle next / previous view (also `[` / `]` or `/`) |
 | `Enter` | Drill into server (Fleet) or inspect request detail modal (Node) |
 | `t` | Toggle Live Output / Thinking Tail panel |
 | `e` | Open `/v1/telemetry` Activity Events modal |

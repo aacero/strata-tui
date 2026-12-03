@@ -62,6 +62,9 @@ class StrataDashboardApp(App[None]):
         Binding("9", "select_server(8)", "Node 9", show=False),
         Binding("left_square_bracket", "prev_view", "Prev", show=False),
         Binding("right_square_bracket", "next_view", "Next", show=False),
+        Binding("tab", "next_view", "Next", show=False, priority=True),
+        Binding("shift+tab", "prev_view", "Prev", show=False, priority=True),
+        Binding("slash", "next_view", "Next", show=False),
         Binding("space", "toggle_pause", "Pause"),
         Binding("r", "refresh_now", "Refresh"),
         Binding("t", "toggle_tail", "Tail"),
@@ -542,7 +545,7 @@ class StrataDashboardApp(App[None]):
             self._render_all()
 
     def action_prev_view(self) -> None:
-        if not self._is_multi:
+        if not self._is_multi or len(self.screen_stack) > 1:
             return
         if self._selected is None:
             self._selected = len(self._servers) - 1
@@ -554,7 +557,7 @@ class StrataDashboardApp(App[None]):
         self._render_all()
 
     def action_next_view(self) -> None:
-        if not self._is_multi:
+        if not self._is_multi or len(self.screen_stack) > 1:
             return
         if self._selected is None:
             self._selected = 0

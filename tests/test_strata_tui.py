@@ -430,6 +430,16 @@ async def test_multi_server_fleet_navigation() -> None:
         await pilot.press("0")
         assert app._selected is None
 
+        # Tab / Shift+Tab / '/' cycle views cleanly
+        await pilot.press("tab")
+        assert app._selected == 0
+        await pilot.press("slash")
+        assert app._selected == 1
+        await pilot.press("shift+tab")
+        assert app._selected == 0
+        await pilot.press("shift+tab")
+        assert app._selected is None
+
 
 @pytest.mark.asyncio
 async def test_discrete_gpu_vram_bar_and_mixed_fleet() -> None:
