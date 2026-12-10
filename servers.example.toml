@@ -6,7 +6,8 @@ interval = 1.0
 [[servers]]
 name = "alpaca"
 url = "http://100.64.0.10:8081"
-gpu_agent = "http://100.64.0.10:8089"  # optional: enables remote Strix Halo GTT + SCLK
+# backend = "auto"                      # auto | strata | llamacpp | vllm | ollama
+gpu_agent = "http://100.64.0.10:8089"  # optional: enables remote GPU/GTT + host CPU/RAM/disk telemetry
 # api_key_env = "STRATA_API_KEY"        # optional: Bearer token env var for Strata
 # gpu_agent_token_env = "GPU_TOKEN"     # optional: Bearer token env var for gpu-agent
 

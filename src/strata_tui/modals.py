@@ -192,8 +192,9 @@ class HelpModal(ModalScreen[None]):
             out.append(f"{desc}\n", style="#e6edf3")
         out.append("\nData Sources\n", style="bold #58a6ff")
         out.append(
-            "  • Strata HTTP API: /metrics, /status, /v1/status, /v1/telemetry (local or remote)\n"
-            "  • Hardware GTT/SCLK: local AMDGPU sysfs OR remote `strata-tui --gpu-agent`\n",
+            "  • Backends (auto-detected): Strata (/metrics, /status, /v1/telemetry),\n"
+            "    llama.cpp (/props, /slots, /metrics), vLLM/SGLang (/metrics), Ollama (/api/ps)\n"
+            "  • Host & GPU telemetry: AMDGPU sysfs, NVIDIA SMI, Linux /proc, or --gpu-agent\n",
             style="#8b949e",
         )
         with Vertical(classes="modal-box"):

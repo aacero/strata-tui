@@ -21,6 +21,18 @@ class SysfsGpuInfo:
     sclk_mhz: float | None = None
     link_speed: str | None = None
     link_width: int | None = None
+    # Extended host & GPU identity fields (populated by hardware reader / gpu-agent)
+    gpu_name: str | None = None
+    cpu_name: str | None = None
+    cpu_pct: float | None = None
+    cpu_cores: int | None = None
+    cpu_threads: int | None = None
+    ram_used_bytes: int | None = None
+    ram_total_bytes: int | None = None
+    disk_read_mb_s: float | None = None
+    disk_write_mb_s: float | None = None
+    pcie_gen: int | None = None
+    pcie_width: int | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SysfsGpuInfo | None:
@@ -38,7 +50,34 @@ class SysfsGpuInfo:
             sclk_mhz=_opt_float(data.get("sclk_mhz")),
             link_speed=str(data["link_speed"]) if data.get("link_speed") is not None else None,
             link_width=_opt_int(data.get("link_width")),
+            gpu_name=str(data["gpu_name"]) if data.get("gpu_name") is not None else None,
+            cpu_name=str(data["cpu_name"]) if data.get("cpu_name") is not None else None,
+            cpu_pct=_opt_float(data.get("cpu_pct")),
+            cpu_cores=_opt_int(data.get("cpu_cores")),
+            cpu_threads=_opt_int(data.get("cpu_threads")),
+            ram_used_bytes=_opt_int(data.get("ram_used_bytes")),
+            ram_total_bytes=_opt_int(data.get("ram_total_bytes")),
+            disk_read_mb_s=_opt_float(data.get("disk_read_mb_s")),
+            disk_write_mb_s=_opt_float(data.get("disk_write_mb_s")),
+            pcie_gen=_opt_int(data.get("pcie_gen")),
+            pcie_width=_opt_int(data.get("pcie_width")),
         )
+
+
+@dataclass
+class SlotInfo:
+    """An inference server slot (used by llama-server /slots and similar engines)."""
+
+    id: int
+    n_ctx: int = 0
+    is_processing: bool = False
+    id_task: int | None = None
+    prompt_tokens: int = 0
+    prompt_processed: int = 0
+    prompt_cached: int = 0
+    decoded: int = 0
+    remain: int = -1
+    speculative: bool = False
 
 
 @dataclass
@@ -144,19 +183,26 @@ class ActivityEvent:
     outcome: str | None = None
 
 
+STRATA_DEFAULT_CAPS: frozenset[str] = frozenset(
+    {"tail", "conv_cache", "expert_cache", "speculation", "events", "thinking"}
+)
+
+
 @dataclass
 class StrataSnapshot:
-    """Unified snapshot of Strata engine, live inference, caches, and hardware."""
+    """Unified snapshot of inference engine, live inference, caches, and hardware."""
 
     url: str
     server_name: str = ""
-    gpu_source: str = "strata"  # "sysfs" | "gpu-agent" | "strata"
+    backend: str = "strata"  # "strata" | "llamacpp" | "vllm" | "ollama"
+    capabilities: set[str] = field(default_factory=lambda: set(STRATA_DEFAULT_CAPS))
+    gpu_source: str = "strata"  # "sysfs" | "gpu-agent" | "strata" | "nvidia-smi" | "host"
     connected: bool = False
     error: str | None = None
     sampled_at: float = 0.0
     poll_latency_ms: float = 0.0
 
-    # Raw sections from Strata endpoints
+    # Raw sections from engine endpoints (or normalized equivalents)
     engine: dict[str, Any] = field(default_factory=dict)
     live: dict[str, Any] = field(default_factory=dict)
     status: dict[str, Any] = field(default_factory=dict)
@@ -167,13 +213,17 @@ class StrataSnapshot:
     hardware_static: dict[str, Any] = field(default_factory=dict)
     work: dict[str, Any] = field(default_factory=dict)
 
-    # Local AMDGPU sysfs
+    # Local / remote host+GPU telemetry
     sysfs_gpu: SysfsGpuInfo | None = None
 
     # Enriched collections
+    slots: list[SlotInfo] = field(default_factory=list)
     active_requests: list[ActiveRequest] = field(default_factory=list)
     completed_requests: list[CompletedRequest] = field(default_factory=list)
     events: list[ActivityEvent] = field(default_factory=list)
+
+    def has_cap(self, cap: str) -> bool:
+        return cap in self.capabilities
 
     # Sparkline series (floats, oldest -> newest)
     hist_tok_s: list[float] = field(default_factory=list)

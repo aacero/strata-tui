@@ -35,8 +35,16 @@ def _temp_color(temp_c: float | None) -> str:
     return "#3fb950"
 
 
+_BACKEND_BADGES = {
+    "strata": "STRATA",
+    "llamacpp": "llama.cpp",
+    "vllm": "vLLM",
+    "ollama": "Ollama",
+}
+
+
 class TopBar(Static):
-    """Top status strip showing connection, model, engine config, and uptime."""
+    """Top status strip showing connection, backend, model, engine config, and uptime."""
 
     def update_snapshot(
         self,
@@ -48,6 +56,10 @@ class TopBar(Static):
     ) -> None:
         line1 = Text()
         line1.append("◆ STRATA MONITOR  ", style="bold #39c5cf")
+        if snap.backend != "strata":
+            badge = _BACKEND_BADGES.get(snap.backend, snap.backend)
+            line1.append(f" [{badge}] ", style="bold #0d1117 on #58a6ff")
+            line1.append(" ", style="")
 
         if paused:
             line1.append(" ⏸ PAUSED ", style="bold #0d1117 on #d29922")
@@ -69,10 +81,13 @@ class TopBar(Static):
             reqs = snap.totals.get("requests")
             out_tok = snap.totals.get("output_tokens")
             line1.append("  │  ", style="#30363d")
-            line1.append(f"up {fmt_duration(uptime)}", style="#c9d1d9")
-            if reqs is not None:
+            if uptime is not None:
+                line1.append(f"up {fmt_duration(uptime)}", style="#c9d1d9")
+            else:
+                line1.append(f"{snap.backend}", style="#c9d1d9")
+            if reqs is not None and (snap.backend == "strata" or int(reqs) > 0):
                 line1.append(f"  ·  {reqs:,} reqs", style="#c9d1d9")
-            if out_tok is not None:
+            if out_tok is not None and (snap.backend == "strata" or int(out_tok) > 0):
                 line1.append(f"  ·  {fmt_compact_int(out_tok)} out tok", style="#c9d1d9")
             line1.append(
                 f"  ·  poll {interval:.1f}s ({snap.poll_latency_ms:.0f}ms)",
@@ -88,14 +103,21 @@ class TopBar(Static):
         kv = snap.engine.get("kv") or "—"
         draft = snap.engine.get("drafting") or "none"
         spec = snap.engine.get("spec")
+        total_slots = snap.engine.get("total_slots")
 
         line2.append("Model: ", style="#8b949e")
         line2.append(str(model), style="bold #e6edf3")
-        line2.append(f"  v{ver}", style="#58a6ff")
+        ver_str = str(ver)
+        if ver_str and ver_str != "—" and not ver_str.startswith(("v", "b", "vLLM", "SGLang", "ollama")):
+            ver_str = f"v{ver_str}"
+        line2.append(f"  {ver_str}", style="#58a6ff")
         if ctx:
             ctx_k = f"{int(ctx) // 1024}K" if int(ctx) % 1024 == 0 else f"{int(ctx):,}"
             line2.append(f"  ·  {ctx_k} ctx", style="#c9d1d9")
-        line2.append(f"  ·  KV {kv}", style="#c9d1d9")
+        if total_slots:
+            line2.append(f"  ·  {int(total_slots)} slots", style="#c9d1d9")
+        if kv and kv != "—":
+            line2.append(f"  ·  KV {kv}", style="#c9d1d9")
         if draft and draft != "none":
             spec_str = f" (spec={spec})" if spec else ""
             line2.append(f"  ·  {draft}{spec_str}", style="#a371f7")
@@ -337,12 +359,55 @@ class LiveInferencePanel(Static):
 
 
 class OutputTailPanel(Static):
-    """Live generation / thinking output tail from /status."""
+    """Live generation/thinking tail (Strata) OR live slot table / engine detail (llama.cpp, vLLM, Ollama)."""
 
     def on_mount(self) -> None:
         self.border_title = "Live Output Tail"
 
     def update_snapshot(self, snap: StrataSnapshot) -> None:
+        if not snap.connected:
+            self.border_title = "Live Output Tail" if snap.has_cap("tail") else "Active Slots"
+            self.update(Text("Disconnected.", style="#8b949e"))
+            return
+
+        if snap.slots and not snap.has_cap("tail"):
+            self._render_slots(snap)
+            return
+
+        if snap.backend == "vllm":
+            self.border_title = "vLLM / SGLang Engine Status"
+            kv_pct = snap.conversation_cache.get("kv_cache_pct")
+            running = int(snap.engine.get("active_slots") or 0)
+            queued = int(snap.live.get("queued") or 0)
+            out = Text()
+            out.append("Running ", style="#8b949e")
+            out.append(f"{running} active", style="bold #3fb950" if running else "#8b949e")
+            out.append(f"  ·  {queued} waiting\n", style="#d29922" if queued else "#8b949e")
+            if kv_pct is not None:
+                out.append("KV Pool ", style="#8b949e")
+                out.append(render_bar(float(kv_pct), 18), style=_pct_color(float(kv_pct), 75, 90))
+                out.append(f" {float(kv_pct):.1f}% used\n", style="#e6edf3")
+            out.append("\n(Live text tail is only available on Strata backends.)", style="italic #6e7681")
+            self.update(out)
+            return
+
+        if snap.backend == "ollama":
+            self.border_title = "Ollama Loaded Residency"
+            size_tot = int(snap.engine.get("size_bytes") or 0)
+            size_vram = int(snap.engine.get("size_vram_bytes") or 0)
+            out = Text()
+            if size_tot > 0:
+                vram_pct = (size_vram / size_tot) * 100.0
+                out.append("Footprint ", style="#8b949e")
+                out.append(f"{fmt_bytes_gib(size_tot)} total\n", style="bold #e6edf3")
+                out.append("VRAM      ", style="#8b949e")
+                out.append(render_bar(vram_pct, 18), style="#39c5cf")
+                out.append(f" {fmt_bytes_gib(size_vram)} ({vram_pct:.0f}% GPU)\n", style="#39c5cf")
+            else:
+                out.append("No model currently resident in memory.", style="italic #6e7681")
+            self.update(out)
+            return
+
         st = snap.status
         phase = str(st.get("phase") or snap.live.get("phase") or "").lower()
         busy = bool(st.get("busy")) or str(snap.live.get("state") or "").lower() != "idle"
@@ -357,10 +422,6 @@ class OutputTailPanel(Static):
             self.border_title = "Live Tail · Answering"
         else:
             self.border_title = "Live Output Tail (Idle)"
-
-        if not snap.connected:
-            self.update(Text("Disconnected.", style="#8b949e"))
-            return
 
         if not tail:
             if busy:
@@ -379,6 +440,33 @@ class OutputTailPanel(Static):
         else:
             txt.append(cleaned, style=style)
         self.update(txt)
+
+    def _render_slots(self, snap: StrataSnapshot) -> None:
+        busy_n = sum(1 for s in snap.slots if s.is_processing)
+        self.border_title = f"Active & Idle Slots ({busy_n}/{len(snap.slots)} busy)"
+        out = Text()
+        for s in snap.slots[:8]:
+            out.append(f"Slot {s.id:<2} ", style="#8b949e")
+            if s.is_processing:
+                out.append("▶ RUN  ", style="bold #3fb950")
+                task_str = f"#{s.id_task}" if s.id_task is not None else ""
+                out.append(f"{task_str:<8} ", style="#58a6ff")
+                cache_note = f" ({s.prompt_cached:,} kv)" if s.prompt_cached > 0 else ""
+                out.append(f"in {s.prompt_tokens:,}{cache_note}", style="#c9d1d9")
+                out.append(f" → out {s.decoded:,}", style="bold #e6edf3")
+                if s.n_ctx > 0:
+                    used = s.prompt_tokens + s.decoded
+                    pct = min(100.0, (used / s.n_ctx) * 100.0)
+                    out.append(f"  {pct:4.1f}% ctx", style="#39c5cf")
+            else:
+                out.append("○ IDLE ", style="#6e7681")
+                if s.n_ctx > 0:
+                    ctx_k = f"{s.n_ctx // 1024}K" if s.n_ctx % 1024 == 0 else f"{s.n_ctx:,}"
+                    out.append(f"ready ({ctx_k} ctx)", style="#6e7681")
+            out.append("\n")
+        if len(snap.slots) > 8:
+            out.append(f"… +{len(snap.slots) - 8} more slots", style="#6e7681")
+        self.update(out)
 
 
 class SparklinesPanel(Vertical):
@@ -459,9 +547,14 @@ class HardwarePanel(Static):
         hws = snap.hardware_static
         sysfs = snap.sysfs_gpu
 
-        src_label = {"sysfs": "local sysfs", "gpu-agent": "gpu-agent", "strata": "strata api"}.get(
-            snap.gpu_source, snap.gpu_source
-        )
+        src_label = {
+            "sysfs": "local sysfs",
+            "gpu-agent": "gpu-agent",
+            "strata": "strata api",
+            "nvidia-smi": "nvidia-smi",
+            "host": "host /proc",
+            "api": "engine api",
+        }.get(snap.gpu_source, snap.gpu_source)
         self.border_title = f"Hardware & Unified Memory ({src_label})"
 
         out = Text()
@@ -545,7 +638,10 @@ class HardwarePanel(Static):
                 out.append(f"Strata free: {fmt_mib_auto(vfree)}", style="bold #39c5cf")
                 out.append(" (add gpu-agent for APU GTT)\n", style="#6e7681")
             else:
-                out.append("—\n", style="#6e7681")
+                out.append("—", style="#6e7681")
+                if not sysfs:
+                    out.append(" (add gpu-agent for GPU telemetry)", style="#6e7681")
+                out.append("\n")
 
         # System RAM
         ram_used = hw.get("ram_used")
@@ -606,7 +702,7 @@ class HardwarePanel(Static):
 
 
 class SpeculationCard(Static):
-    """Speculative decoding (dflash2 / MTP) acceptance metrics."""
+    """Speculative decoding (dflash2 / MTP / llama.cpp) or engine capabilities card."""
 
     def on_mount(self) -> None:
         self.border_title = "Speculative Decoding"
@@ -614,6 +710,38 @@ class SpeculationCard(Static):
     def update_snapshot(self, snap: StrataSnapshot) -> None:
         eng = snap.engine
         tot = snap.totals
+        offered = int(tot.get("drafts_offered") or 0)
+        accepted = int(tot.get("drafts_accepted") or 0)
+
+        if snap.backend != "strata" and not snap.has_cap("speculation") and offered == 0:
+            self.border_title = "Engine & Capabilities"
+            out = Text()
+            out.append("Backend ", style="#8b949e")
+            out.append(_BACKEND_BADGES.get(snap.backend, snap.backend), style="bold #58a6ff")
+            if eng.get("version"):
+                out.append(f"  ({eng['version']})", style="#8b949e")
+            out.append("\n\n")
+
+            if snap.backend == "llamacpp":
+                mods = eng.get("modalities") or []
+                mod_str = " · ".join(str(m) for m in mods) if mods else "text"
+                out.append("Modes   ", style="#8b949e")
+                out.append(f"{mod_str}\n", style="#e6edf3")
+                out.append("Metrics ", style="#8b949e")
+                if eng.get("metrics_enabled"):
+                    out.append("Prometheus /metrics active", style="bold #3fb950")
+                else:
+                    out.append("disabled (add --metrics)", style="#d29922")
+            elif snap.backend == "vllm":
+                out.append("Metrics ", style="#8b949e")
+                out.append("Prometheus /metrics active", style="bold #3fb950")
+            elif snap.backend == "ollama":
+                out.append("Loaded  ", style="#8b949e")
+                out.append(f"{int(eng.get('loaded_models') or 0)} model(s)", style="#e6edf3")
+            self.update(out)
+            return
+
+        self.border_title = "Speculative Decoding"
         drafter = eng.get("drafting") or "none"
         spec = eng.get("spec")
         mtp = eng.get("mtp_max")
@@ -633,8 +761,6 @@ class SpeculationCard(Static):
             out.append("  " + " · ".join(extras), style="#8b949e")
         out.append("\n\n")
 
-        offered = int(tot.get("drafts_offered") or 0)
-        accepted = int(tot.get("drafts_accepted") or 0)
         if offered > 0:
             pct = (accepted / offered) * 100.0
             out.append("Accept  ", style="#8b949e")
@@ -669,13 +795,86 @@ class SpeculationCard(Static):
 
 
 class ConvCacheCard(Static):
-    """Conversation KV cache slots, budget, reuse ratio, and churn."""
+    """Conversation KV cache (Strata) OR Prompt Cache & Slots (llama.cpp / vLLM / Ollama)."""
 
     def on_mount(self) -> None:
         self.border_title = "Conversation KV Cache"
 
     def update_snapshot(self, snap: StrataSnapshot) -> None:
         cc = snap.conversation_cache
+        if snap.backend == "llamacpp":
+            self.border_title = "Prompt Cache & Slots"
+            slots = int(cc.get("slots") or len(snap.slots) or 0)
+            active = int(cc.get("parked") or 0)
+            out = Text()
+            slot_pct = (active / slots * 100.0) if slots > 0 else 0.0
+            out.append("Slots   ", style="#8b949e")
+            out.append(render_bar(slot_pct, 14), style="#39c5cf")
+            out.append(f" {active}/{slots} active\n", style="bold #e6edf3")
+
+            p_tok = int(cc.get("prompt_tokens") or 0)
+            r_tok = int(cc.get("reused_tokens") or 0)
+            if p_tok == 0 and snap.slots:
+                p_tok = sum(s.prompt_tokens for s in snap.slots if s.is_processing)
+                r_tok = sum(s.prompt_cached for s in snap.slots if s.is_processing)
+            out.append("Reuse   ", style="#8b949e")
+            if p_tok > 0:
+                reuse_pct = (r_tok / p_tok) * 100.0
+                out.append(f"{reuse_pct:.1f}% tokens", style="bold #3fb950")
+                out.append(f" ({fmt_compact_int(r_tok)}/{fmt_compact_int(p_tok)})\n", style="#8b949e")
+            else:
+                out.append("—\n", style="#6e7681")
+
+            n_max = cc.get("n_tokens_max")
+            busy_dec = cc.get("busy_slots_per_decode")
+            out.append("Detail  ", style="#8b949e")
+            bits = []
+            if n_max:
+                bits.append(f"peak {fmt_compact_int(n_max)} tok")
+            if busy_dec is not None:
+                bits.append(f"{float(busy_dec):.2f} slots/dec")
+            out.append(" · ".join(bits) if bits else "live /slots cache tracking", style="#c9d1d9")
+            self.update(out)
+            return
+
+        if snap.backend == "vllm":
+            self.border_title = "KV Cache & Prefix Reuse"
+            kv_pct = cc.get("kv_cache_pct")
+            out = Text()
+            out.append("KV Used ", style="#8b949e")
+            if kv_pct is not None:
+                out.append(render_bar(float(kv_pct), 14), style=_pct_color(float(kv_pct), 75, 90))
+                out.append(f" {float(kv_pct):.1f}%\n", style="bold #e6edf3")
+            else:
+                out.append("—\n", style="#6e7681")
+            p_tok = int(cc.get("prompt_tokens") or 0)
+            r_tok = int(cc.get("reused_tokens") or 0)
+            out.append("Prefix  ", style="#8b949e")
+            if p_tok > 0:
+                out.append(f"{r_tok / p_tok * 100:.1f}% hit", style="bold #3fb950")
+            else:
+                out.append("—", style="#6e7681")
+            self.update(out)
+            return
+
+        if snap.backend == "ollama":
+            self.border_title = "Model Residency"
+            size_tot = int(snap.engine.get("size_bytes") or 0)
+            size_vram = int(snap.engine.get("size_vram_bytes") or 0)
+            out = Text()
+            out.append("Total   ", style="#8b949e")
+            out.append(f"{fmt_bytes_gib(size_tot)}\n", style="bold #e6edf3")
+            out.append("VRAM    ", style="#8b949e")
+            if size_tot > 0:
+                pct = size_vram / size_tot * 100.0
+                out.append(render_bar(pct, 14), style="#39c5cf")
+                out.append(f" {fmt_bytes_gib(size_vram)} ({pct:.0f}%)", style="#39c5cf")
+            else:
+                out.append("—", style="#6e7681")
+            self.update(out)
+            return
+
+        self.border_title = "Conversation KV Cache"
         if not cc or not cc.get("enabled", True):
             self.update(Text("Conversation cache disabled or unavailable.", style="#6e7681"))
             return
@@ -726,7 +925,7 @@ class ConvCacheCard(Static):
 
 
 class ExpertTotalsCard(Static):
-    """Expert cache allocation, hit rate, and session lifetime totals."""
+    """Expert cache allocation & session totals (Strata) OR Session Totals & Rates (other engines)."""
 
     def on_mount(self) -> None:
         self.border_title = "Expert Cache & Totals"
@@ -736,6 +935,37 @@ class ExpertTotalsCard(Static):
         tot = snap.totals
         work = snap.work
 
+        if snap.backend != "strata" and not snap.has_cap("expert_cache"):
+            self.border_title = "Session Totals & Rates"
+            reqs = int(tot.get("requests") or 0)
+            p_tok = int(tot.get("prompt_tokens") or 0)
+            o_tok = int(tot.get("output_tokens") or 0)
+            dec_ms = float(tot.get("decode_ms") or 0.0)
+            avg_dec = (o_tok / (dec_ms / 1000.0)) if dec_ms > 0 else 0.0
+            if avg_dec == 0.0 and snap.live.get("tok_s_mean"):
+                avg_dec = float(snap.live["tok_s_mean"])
+            pf_mean = snap.live.get("prefill_tok_s_mean")
+
+            out = Text()
+            out.append("Session ", style="#8b949e")
+            out.append(f"{reqs:,} reqs", style="bold #e6edf3")
+            out.append(f" · {fmt_compact_int(p_tok)} in · {fmt_compact_int(o_tok)} out\n\n", style="#c9d1d9")
+
+            out.append("AvgDec  ", style="#8b949e")
+            if avg_dec > 0:
+                out.append(f"{avg_dec:.1f} tok/s\n", style="bold #39c5cf")
+            else:
+                out.append("—\n", style="#6e7681")
+
+            out.append("Prefill ", style="#8b949e")
+            if pf_mean and float(pf_mean) > 0:
+                out.append(f"{float(pf_mean):,.0f} tok/s", style="bold #3fb950")
+            else:
+                out.append("—", style="#6e7681")
+            self.update(out)
+            return
+
+        self.border_title = "Expert Cache & Totals"
         slots = eng.get("expert_slots")
         cache_mib = eng.get("expert_cache_mib")
         workers = eng.get("pool_workers")
@@ -988,7 +1218,7 @@ class FleetActivityPanel(Static):
         out = Text()
         lines = 0
 
-        # Active tails from busy nodes
+        # Active tails or live slot activity from busy nodes
         for s in snapshots:
             if not s.connected:
                 continue
@@ -1003,6 +1233,19 @@ class FleetActivityPanel(Static):
                 out.append(f"{phase:<9} ", style="bold #d29922" if phase == "THINKING" else "bold #3fb950")
                 out.append(snippet + "\n", style="italic #c9d1d9" if phase == "THINKING" else "#e6edf3")
                 lines += 1
+            elif busy and s.slots:
+                running = [sl for sl in s.slots if sl.is_processing]
+                if running:
+                    slot_desc = ", ".join(
+                        f"s{sl.id}: in {sl.prompt_tokens:,} → out {sl.decoded:,}"
+                        for sl in running[:3]
+                    )
+                    if len(running) > 3:
+                        slot_desc += f" +{len(running) - 3}"
+                    out.append(f"[{s.server_name}] ", style="bold #39c5cf")
+                    out.append(f"{len(running)}/{len(s.slots)} slots ", style="bold #3fb950")
+                    out.append(slot_desc + "\n", style="#e6edf3")
+                    lines += 1
 
         # Most recent completed requests across all nodes
         recent_all: list[tuple[float, str, object]] = []

@@ -369,9 +369,13 @@ class StrataDashboardApp(App[None]):
             reuse_s = f"{cc_r/cc_p*100:.0f}%" if cc_p > 0 else "—"
 
             reqs_s = f"{int(snap.totals.get('requests') or 0):,}"
-            src_s = {"sysfs": "sysfs", "gpu-agent": "agent", "strata": "api"}.get(
-                snap.gpu_source, snap.gpu_source
-            )
+            src_s = {
+                "sysfs": "sysfs",
+                "gpu-agent": "agent",
+                "strata": "api",
+                "nvidia-smi": "nv-smi",
+                "host": "host",
+            }.get(snap.gpu_source, snap.gpu_source)
 
             table.add_row(
                 str(idx + 1),
@@ -454,19 +458,24 @@ class StrataDashboardApp(App[None]):
             prefill = "—"
             decode: Text | str = "—"
             if is_admitted and snap.live:
-                live_gen = snap.live.get("generated")
-                if live_gen is not None:
-                    out_tok = f"{int(live_gen):,}"
-                live_reused = snap.live.get("reused")
-                live_ptok = snap.live.get("prompt_tokens") or req.prompt_tokens
-                if live_reused is not None and live_ptok and int(live_ptok) > 0:
-                    rpct = min(100.0, int(live_reused) / int(live_ptok) * 100.0)
-                    reuse = f"{rpct:.0f}%"
+                if req.generated is None:
+                    live_gen = snap.live.get("generated")
+                    if live_gen is not None:
+                        out_tok = f"{int(live_gen):,}"
+                    live_reused = snap.live.get("reused")
+                    live_ptok = snap.live.get("prompt_tokens") or req.prompt_tokens
+                    if live_reused is not None and live_ptok and int(live_ptok) > 0:
+                        rpct = min(100.0, int(live_reused) / int(live_ptok) * 100.0)
+                        reuse = f"{rpct:.0f}%"
+                elif req.prompt_tokens and req.prompt_read is not None:
+                    cached = max(0, req.prompt_tokens - req.prompt_read)
+                    if cached > 0:
+                        reuse = f"{min(100.0, cached / req.prompt_tokens * 100.0):.0f}%"
                 live_pf = snap.live.get("prefill_tok_s_mean")
                 if live_pf is not None and float(live_pf) > 0:
                     prefill = f"{float(live_pf):,.0f}"
                 live_tok_s = snap.live.get("tok_s")
-                if live_tok_s is not None and float(live_tok_s) > 0:
+                if live_tok_s is not None and float(live_tok_s) > 0 and len(snap.active_requests) == 1:
                     decode = Text(f"{float(live_tok_s):.1f}", style="bold #3fb950")
 
             dur = fmt_duration(now - req.queued_at) if req.queued_at else "—"

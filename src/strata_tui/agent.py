@@ -14,12 +14,21 @@ from pathlib import Path
 from typing import Any
 
 from strata_tui import __version__
-from strata_tui.hardware import read_sysfs_gpu
+from strata_tui.hardware import HostMetricsReader, read_local_hardware
 
 
-def build_gpu_payload(drm_root: Path = Path("/sys/class/drm")) -> dict[str, Any]:
-    """Build JSON-serializable GPU/GTT telemetry payload from Linux DRM/hwmon sysfs."""
-    info = read_sysfs_gpu(drm_root=drm_root)
+def build_gpu_payload(
+    drm_root: Path = Path("/sys/class/drm"),
+    host_reader: HostMetricsReader | None = None,
+    *,
+    include_nvidia: bool = True,
+) -> dict[str, Any]:
+    """Build JSON-serializable GPU/GTT + host CPU/RAM/disk telemetry payload."""
+    info = read_local_hardware(
+        drm_root=drm_root,
+        host_reader=host_reader,
+        include_nvidia=include_nvidia,
+    )
     payload: dict[str, Any] = {
         "service": "strata-gpu-agent",
         "version": __version__,
@@ -38,8 +47,12 @@ def create_gpu_agent_server(
     *,
     token: str | None = None,
     drm_root: Path = Path("/sys/class/drm"),
+    proc_root: Path = Path("/proc"),
 ) -> ThreadingHTTPServer:
-    """Create a read-only ThreadingHTTPServer exposing /gpu and /health."""
+    """Create a read-only ThreadingHTTPServer exposing /gpu, /host, and /health."""
+    host_reader = HostMetricsReader(proc_root=proc_root)
+    # Prime CPU/disk baseline so the very first HTTP poll has delta metrics if possible
+    host_reader.read()
 
     class GpuAgentHandler(BaseHTTPRequestHandler):
         server_version = f"strata-gpu-agent/{__version__}"
@@ -80,11 +93,14 @@ def create_gpu_agent_server(
                 )
                 return
 
-            if path in ("/gpu", "/v1/gpu", "/"):
+            if path in ("/gpu", "/host", "/v1/gpu", "/"):
                 if not self._authorized():
                     self._send_json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
                     return
-                self._send_json(HTTPStatus.OK, build_gpu_payload(drm_root=drm_root))
+                self._send_json(
+                    HTTPStatus.OK,
+                    build_gpu_payload(drm_root=drm_root, host_reader=host_reader),
+                )
                 return
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})

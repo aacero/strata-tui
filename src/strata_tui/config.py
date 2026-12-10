@@ -10,13 +10,37 @@ from urllib.parse import urlparse
 
 DEFAULT_CONFIG_PATH = Path.home() / ".config" / "strata-tui" / "servers.toml"
 
+_BACKEND_ALIASES = {
+    "auto": "auto",
+    "strata": "strata",
+    "llamacpp": "llamacpp",
+    "llama.cpp": "llamacpp",
+    "llama-server": "llamacpp",
+    "llama": "llamacpp",
+    "vllm": "vllm",
+    "sglang": "vllm",
+    "ollama": "ollama",
+}
+
+
+def normalize_backend(value: str | None) -> str:
+    """Normalize a backend name or alias into a canonical identifier."""
+    if not value:
+        return "auto"
+    key = value.strip().lower()
+    if key in _BACKEND_ALIASES:
+        return _BACKEND_ALIASES[key]
+    supported = ", ".join(sorted({"auto", "strata", "llamacpp", "vllm", "ollama"}))
+    raise ValueError(f"Unknown backend {value!r}; expected one of: {supported}")
+
 
 @dataclass
 class ServerConfig:
-    """Configuration for a single monitored Strata server."""
+    """Configuration for a single monitored inference server."""
 
     name: str
     url: str
+    backend: str = "auto"
     gpu_agent: str | None = None
     api_key_env: str | None = None
     gpu_agent_token_env: str | None = None
@@ -77,6 +101,7 @@ def parse_server_spec(spec: str, *, disable_sysfs: bool = False) -> ServerConfig
             f"Invalid --server value {spec!r}: expected '[name=]http(s)://host:port'"
         )
 
+    backend = "auto"
     gpu_agent: str | None = None
     api_key_env: str | None = None
     gpu_agent_token_env: str | None = None
@@ -87,7 +112,9 @@ def parse_server_spec(spec: str, *, disable_sysfs: bool = False) -> ServerConfig
         k, v = extra.split("=", 1)
         k = k.strip().lower()
         v = v.strip()
-        if k in ("gpu", "gpu_agent", "agent"):
+        if k in ("backend", "type", "engine"):
+            backend = normalize_backend(v)
+        elif k in ("gpu", "gpu_agent", "agent"):
             gpu_agent = v
         elif k in ("key", "api_key_env"):
             api_key_env = v
@@ -99,6 +126,7 @@ def parse_server_spec(spec: str, *, disable_sysfs: bool = False) -> ServerConfig
     return ServerConfig(
         name=name or infer_server_name(url),
         url=url.rstrip("/"),
+        backend=backend,
         gpu_agent=gpu_agent.rstrip("/") if gpu_agent else None,
         api_key_env=api_key_env,
         gpu_agent_token_env=gpu_agent_token_env,
@@ -135,6 +163,9 @@ def load_toml_config(path: Path, *, disable_sysfs: bool = False) -> AppConfig:
             ServerConfig(
                 name=name,
                 url=url,
+                backend=normalize_backend(
+                    str(item["backend"]) if item.get("backend") is not None else None
+                ),
                 gpu_agent=gpu_agent,
                 api_key_env=str(item["api_key_env"]).strip() if item.get("api_key_env") else None,
                 gpu_agent_token_env=(

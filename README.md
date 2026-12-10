@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
 [![asciinema demo](https://img.shields.io/badge/asciinema-demo-39c5cf?logo=asciinema&logoColor=white)](https://asciinema.org/a/1275666)
 
-Real-time terminal dashboard for monitoring one or many [**Strata**](https://github.com/Niko1221/Strata) inference servers over HTTP — with a multi-server **Fleet Overview**, single-screen Strata internals (`dflash2` speculation, Conversation KV cache, MoE expert cache, live thinking/answering tail, seeded sparklines), and native **AMD Strix Halo / AMDGPU** unified GTT pool & clock telemetry.
+Real-time terminal dashboard for monitoring one or many inference servers over HTTP — supporting [**Strata**](https://github.com/Niko1221/Strata), **`llama-server` (`llama.cpp`)**, **`vLLM` / `SGLang`**, and **`Ollama`** with automatic backend detection, a multi-server **Fleet Overview**, engine-aware internals (live thinking/answering tail, active `/slots`, KV/prompt cache reuse, `dflash2`/speculative decoding, seeded sparklines), and cross-platform **AMD Strix Halo / AMDGPU** GTT, **NVIDIA**, and host CPU/RAM/disk telemetry.
 
 ### Live Demo
 Try the interactive TUI right now with zero Strata servers required (`--demo` simulates a 3-node Strix Halo + RTX 4090 fleet):
@@ -27,6 +27,19 @@ uvx --from git+https://github.com/aacero/strata-tui.git strata-tui --demo
 ![strata-tui Node View](docs/media/node-view.png)
 
 </details>
+
+---
+
+## Supported Backends
+
+`strata-tui` auto-detects each server's backend by default (`backend = "auto"`), or you can pin it explicitly (`strata`, `llamacpp`, `vllm`, `ollama`) via `--backend` or `servers.toml`:
+
+| Backend | Endpoints Used | Capabilities |
+| --- | --- | --- |
+| **Strata** | `/metrics`, `/status`, `/v1/status`, `/v1/telemetry` | Live thinking/answering tail, `dflash2` acceptance, Conv KV cache, MoE expert cache, 60-sample seeded sparklines, host hardware |
+| **`llama.cpp` (`llama-server`)** | `/props`, `/slots`, `/v1/models`, optional `/metrics` (`--metrics`) | Live `/slots` status & context %, client-side `tok/s` deltas & completed request tracking, prompt cache reuse, Prometheus counters & spec decode (when `--metrics` is enabled) |
+| **vLLM / SGLang** | `/metrics` (Prometheus), `/v1/models` | Running/waiting request counts, KV cache usage %, prefix cache hit %, live prefill/decode `tok/s` deltas |
+| **Ollama** | `/api/ps`, `/api/version`, `/api/tags` | Loaded models, quantization/context, VRAM vs. RAM residency split |
 
 ---
 
@@ -71,13 +84,16 @@ uv run strata-tui
 
 ### Single server
 ```bash
-# Local Strata server on http://127.0.0.1:8081 (auto-reads local AMDGPU sysfs if present)
+# Local server on http://127.0.0.1:8081 (auto-detects Strata / llama-server / vLLM / Ollama + local GPU/host telemetry)
 strata-tui
 
-# Remote Strata server (pure Strata HTTP API — works with NVIDIA, AMD, Apple Silicon)
+# Pin backend explicitly if desired
+strata-tui --url http://127.0.0.1:8081 --backend llamacpp
+
+# Remote server (pure HTTP API — works with NVIDIA, AMD, Apple Silicon)
 strata-tui --url http://100.64.0.10:8081
 
-# Remote AMD Strix Halo server with optional --gpu-agent for GTT + SCLK
+# Remote AMD Strix Halo / Linux server with optional --gpu-agent for GTT + SCLK + host RAM/CPU/disk
 strata-tui --url http://100.64.0.10:8081 --gpu-agent-url http://100.64.0.10:8089
 ```
 
@@ -86,7 +102,7 @@ Pass repeated `-s` / `--server` flags:
 ```bash
 strata-tui \
   -s strix-01=http://100.64.0.10:8081,gpu=http://100.64.0.10:8089 \
-  -s strix-02=http://100.64.0.11:8081,gpu=http://100.64.0.11:8089 \
+  -s llama-box=http://100.64.0.11:8081,backend=llamacpp,gpu=http://100.64.0.11:8089 \
   -s rtx-box=http://100.64.0.12:8081
 ```
 
@@ -97,12 +113,13 @@ interval = 1.0
 [[servers]]
 name = "strix-01"
 url = "http://100.64.0.10:8081"
-gpu_agent = "http://100.64.0.10:8089"  # optional: remote Strix Halo GTT + SCLK
+# backend = "auto"                     # auto | strata | llamacpp | vllm | ollama
+gpu_agent = "http://100.64.0.10:8089"  # optional: remote GPU/GTT + host CPU/RAM/disk
 # api_key_env = "STRATA_API_KEY"       # optional: Bearer token env var
 
 [[servers]]
 name = "rtx-box"
-url = "http://100.64.0.12:8081"        # discrete GPU: VRAM read directly from Strata /metrics
+url = "http://100.64.0.12:8081"        # discrete GPU: VRAM read directly from Strata /metrics or nvidia-smi
 ```
 
 ### Demo mode (no Strata server needed)
@@ -120,11 +137,11 @@ strata-tui --once
 
 ---
 
-## Optional Remote `--gpu-agent` (AMD Strix Halo / AMDGPU)
+## Optional Remote `--gpu-agent` (AMD Strix Halo / NVIDIA / Host Telemetry)
 
-On unified-memory AMD APUs (like Ryzen AI MAX+ 395 / Radeon 8060S), Linux exposes the real unified GPU pool via `/sys/class/drm/card*/device/mem_info_gtt_*` and GPU clock via `hwmon/freq1_input`, whereas Strata's `/metrics` reports only the small UMA carveout (`512 MiB`–`1 GiB`) plus `vram_free_mib`.
+On unified-memory AMD APUs (like Ryzen AI MAX+ 395 / Radeon 8060S), Linux exposes the real unified GPU pool via `/sys/class/drm/card*/device/mem_info_gtt_*` and GPU clock via `hwmon/freq1_input`. When monitoring non-Strata engines (like `llama-server`, `vLLM`, or `Ollama`), engines don't report host CPU/RAM/disk or GPU stats themselves.
 
-`strata-tui` includes a tiny, stdlib-only, read-only HTTP exporter (`GET /health`, `GET /gpu`):
+`strata-tui` includes a tiny, stdlib-only, read-only HTTP exporter (`GET /health`, `GET /gpu`, `GET /host`) that serves AMDGPU sysfs (or `nvidia-smi`) together with Linux `/proc` CPU, System RAM, and disk I/O:
 
 ```bash
 # Run in foreground

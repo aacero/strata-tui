@@ -10,9 +10,9 @@ import pytest
 
 from strata_tui.agent import create_gpu_agent_server
 from strata_tui.app import StrataDashboardApp
-from strata_tui.client import StrataPoller
+from strata_tui.client import StrataPoller, parse_prometheus_metrics
 from strata_tui.config import ServerConfig, load_toml_config, parse_server_spec
-from strata_tui.hardware import is_local_url, read_sysfs_gpu
+from strata_tui.hardware import HostMetricsReader, is_local_url, read_sysfs_gpu
 from strata_tui.modals import EventsModal, HelpModal, RequestDetailModal
 from strata_tui.models import (
     ActiveRequest,
@@ -543,3 +543,239 @@ async def test_demo_mode_runs_without_network() -> None:
         await pilot.press("tab")
         await pilot.pause(0.05)
         assert app._selected == 2
+
+
+def test_host_metrics_reader_proc_mock(tmp_path: Path) -> None:
+    proc = tmp_path / "proc"
+    proc.mkdir()
+    (proc / "meminfo").write_text(
+        "MemTotal:       131072000 kB\nMemFree:         10000000 kB\nMemAvailable:    31072000 kB\n"
+    )
+    (proc / "cpuinfo").write_text(
+        "processor\t: 0\nmodel name\t: AMD Ryzen AI MAX+ 395\nphysical id\t: 0\ncore id\t: 0\n\n"
+        "processor\t: 1\nmodel name\t: AMD Ryzen AI MAX+ 395\nphysical id\t: 0\ncore id\t: 0\n\n"
+        "processor\t: 2\nmodel name\t: AMD Ryzen AI MAX+ 395\nphysical id\t: 0\ncore id\t: 1\n\n"
+    )
+    (proc / "stat").write_text("cpu  1000 0 200 8800 0 0 0 0 0 0\n")
+    (proc / "diskstats").write_text(" 259 0 nvme0n1 10 0 2000 0 5 0 1000 0 0 0 0\n")
+
+    reader = HostMetricsReader(proc_root=proc)
+    first = reader.read()
+    assert first.cpu_name == "AMD Ryzen AI MAX+ 395"
+    assert first.cpu_cores == 2
+    assert first.cpu_threads == 3
+    assert first.ram_total_bytes == 131072000 * 1024
+    assert first.ram_used_bytes == 100000000 * 1024
+    assert first.cpu_pct is None  # first sample sets baseline
+
+    # Second sample with +500 busy and +500 idle => 50% CPU
+    (proc / "stat").write_text("cpu  1400 0 300 9300 0 0 0 0 0 0\n")
+    second = reader.read()
+    assert second.cpu_pct == pytest.approx(50.0)
+
+
+def test_parse_prometheus_and_backend_config(tmp_path: Path) -> None:
+    sample = """
+# HELP llamacpp:tokens_predicted_total Total predicted tokens
+# TYPE llamacpp:tokens_predicted_total counter
+llamacpp:tokens_predicted_total 1234
+llamacpp:predicted_tokens_seconds 64.5
+llamacpp:spec_decode_num_accepted_tokens_per_pos_total{position="0"} 10
+llamacpp:spec_decode_num_accepted_tokens_per_pos_total{position="1"} 5
+"""
+    parsed = parse_prometheus_metrics(sample)
+    assert parsed["llamacpp:tokens_predicted_total"] == pytest.approx(1234.0)
+    assert parsed["llamacpp:predicted_tokens_seconds"] == pytest.approx(64.5)
+    assert parsed["llamacpp:spec_decode_num_accepted_tokens_per_pos_total"] == pytest.approx(15.0)
+
+    cfg = parse_server_spec("box=http://127.0.0.1:8081,backend=llama-server")
+    assert cfg.backend == "llamacpp"
+
+    toml_path = tmp_path / "servers.toml"
+    toml_path.write_text(
+        '[[servers]]\nname = "box"\nurl = "http://127.0.0.1:8081"\nbackend = "vllm"\n',
+        encoding="utf-8",
+    )
+    loaded = load_toml_config(toml_path)
+    assert loaded.servers[0].backend == "vllm"
+
+
+@pytest.mark.asyncio
+async def test_llamacpp_poller_auto_detect_slots_and_completion() -> None:
+    """Verify auto-detection, /slots delta tok/s, 501 /metrics fallback, and slot completion synthesis."""
+    poll_step = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path in ("/v1/telemetry", "/api/ps"):
+            return httpx.Response(404, json={"error": "not found"})
+        if path == "/metrics":
+            return httpx.Response(501, json={"error": {"code": 501, "message": "metrics disabled"}})
+        if path == "/props":
+            return httpx.Response(
+                200,
+                json={
+                    "model_alias": "qwen4-35b-a3b-uncensored-ad-q6_k",
+                    "model_ftype": "Q6_K",
+                    "total_slots": 2,
+                    "build_info": "b13112-0a59041a3",
+                    "modalities": {"vision": True, "video": True, "audio": False},
+                    "default_generation_settings": {"n_ctx": 131072},
+                },
+            )
+        if path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "qwen4-35b-a3b-uncensored-ad-q6_k"}]})
+        if path == "/slots":
+            if poll_step == 0:
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "id": 0,
+                            "n_ctx": 131072,
+                            "speculative": False,
+                            "is_processing": True,
+                            "id_task": 9001,
+                            "n_prompt_tokens": 1100,
+                            "n_prompt_tokens_processed": 700,
+                            "n_prompt_tokens_cache": 300,
+                            "next_token": [{"n_decoded": 100, "n_remain": -1}],
+                        },
+                        {"id": 1, "n_ctx": 131072, "is_processing": False, "next_token": [{"n_decoded": 0}]},
+                    ],
+                )
+            if poll_step == 1:
+                return httpx.Response(
+                    200,
+                    json=[
+                        {
+                            "id": 0,
+                            "n_ctx": 131072,
+                            "speculative": False,
+                            "is_processing": True,
+                            "id_task": 9001,
+                            "n_prompt_tokens": 1160,
+                            "n_prompt_tokens_processed": 700,
+                            "n_prompt_tokens_cache": 300,
+                            "next_token": [{"n_decoded": 160, "n_remain": -1}],
+                        },
+                        {"id": 1, "n_ctx": 131072, "is_processing": False, "next_token": [{"n_decoded": 0}]},
+                    ],
+                )
+            return httpx.Response(
+                200,
+                json=[
+                    {"id": 0, "n_ctx": 131072, "is_processing": False, "id_task": 9001, "next_token": [{"n_decoded": 0}]},
+                    {"id": 1, "n_ctx": 131072, "is_processing": False, "next_token": [{"n_decoded": 0}]},
+                ],
+            )
+        return httpx.Response(404)
+
+    transport = httpx.MockTransport(handler)
+    poller = StrataPoller(url="http://mock-llama:8081", name="llama-box", enable_sysfs=False)
+    poller._client = httpx.AsyncClient(base_url="http://mock-llama:8081", transport=transport)
+    try:
+        s0 = await poller.poll()
+        assert s0.connected is True
+        assert s0.backend == "llamacpp"
+        assert len(s0.slots) == 2
+        assert s0.slots[0].prompt_tokens == 1000
+        assert s0.slots[0].decoded == 100
+        assert s0.live["state"] == "generating"
+
+        poll_step = 1
+        assert poller._prev_poll_mono is not None
+        poller._prev_poll_mono -= 1.0
+        poller._llama_active_slots[0]["started_mono"] -= 1.0
+        s1 = await poller.poll()
+        assert s1.live["tok_s"] == pytest.approx(60.0, rel=0.05)
+        assert s1.slots[0].decoded == 160
+
+        poll_step = 2
+        poller._prev_poll_mono -= 1.0
+        s2 = await poller.poll()
+        assert s2.live["state"] == "idle"
+        assert len(s2.completed_requests) == 1
+        req = s2.completed_requests[0]
+        assert req.prompt_tokens == 1000
+        assert req.reused == 300
+        assert req.output_tokens == 160
+        assert s2.totals["requests"] == 1
+    finally:
+        await poller.close()
+
+
+@pytest.mark.asyncio
+async def test_llamacpp_and_vllm_render_in_dashboard() -> None:
+    """Verify mixed Strata + llama.cpp + vLLM fleet renders cleanly without Strata-only artifacts."""
+    from rich.console import Console
+
+    llama_snap = StrataSnapshot(
+        url="http://100.69.69.31:8081",
+        server_name="llama",
+        backend="llamacpp",
+        capabilities={"slots", "prompt_cache"},
+        gpu_source="sysfs",
+        connected=True,
+        sampled_at=1796325000.0,
+        engine={
+            "model": "qwen4-35b-a3b-uncensored-ad-q6_k",
+            "version": "b13112",
+            "max_context": 131072,
+            "kv": "Q6_K",
+            "total_slots": 4,
+            "active_slots": 1,
+            "modalities": ["vision", "video"],
+            "metrics_enabled": False,
+        },
+        live={"state": "generating", "phase": "generating", "tok_s": 62.5, "queued": 0},
+        slots=[],
+        hardware={"cpu": 12.0, "ram_used": 40 * 1024**3, "ram_total": 128 * 1024**3},
+        hardware_static={"gpu_name": "AMD Radeon 8060S", "cpu_name": "Ryzen AI MAX+ 395", "cores": 16, "threads": 32},
+        totals={"requests": 3, "prompt_tokens": 12000, "reused": 4000, "output_tokens": 1800},
+        conversation_cache={"enabled": True, "slots": 4, "parked": 1, "prompt_tokens": 12000, "reused_tokens": 4000},
+    )
+
+    vllm_snap = StrataSnapshot(
+        url="http://100.69.69.50:8000",
+        server_name="vllm-box",
+        backend="vllm",
+        capabilities={"prometheus_metrics", "kv_cache_pct"},
+        gpu_source="nvidia-smi",
+        connected=True,
+        sampled_at=1796325000.0,
+        engine={"model": "Qwen3-32B", "version": "vLLM", "max_context": 65536, "kv": "42% used", "active_slots": 2},
+        live={"state": "generating", "phase": "generating", "tok_s": 95.0, "queued": 1},
+        totals={"requests": 50, "prompt_tokens": 80000, "output_tokens": 22000},
+        conversation_cache={"enabled": True, "kv_cache_pct": 42.0, "prompt_tokens": 10000, "reused_tokens": 6000},
+    )
+
+    servers = [
+        ServerConfig(name="llama", url=llama_snap.url, backend="llamacpp"),
+        ServerConfig(name="vllm-box", url=vllm_snap.url, backend="vllm"),
+    ]
+    app = StrataDashboardApp(servers=servers, interval=60.0)
+
+    async def fake_poll_all() -> list[StrataSnapshot]:
+        return [llama_snap, vllm_snap]
+
+    app._fleet.poll_all = fake_poll_all  # type: ignore[method-assign]
+
+    async with app.run_test(size=(150, 44)) as pilot:
+        await pilot.pause(0.1)
+        await pilot.press("1")
+        await pilot.pause(0.05)
+        console = Console(width=150, height=44, record=True)
+        console.print(app.screen._compositor)
+        text = console.export_text()
+        assert "llama.cpp" in text
+        assert "Prompt Cache & Slots" in text
+        assert "100% resident" not in text
+
+        await pilot.press("2")
+        await pilot.pause(0.05)
+        console = Console(width=150, height=44, record=True)
+        console.print(app.screen._compositor)
+        text2 = console.export_text()
+        assert "vLLM" in text2
+        assert "KV Cache & Prefix Reuse" in text2

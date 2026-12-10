@@ -20,6 +20,7 @@ from strata_tui.config import (
     ServerConfig,
     infer_server_name,
     load_toml_config,
+    normalize_backend,
     parse_server_spec,
 )
 from strata_tui.demo import DemoFleetPoller
@@ -35,7 +36,7 @@ from strata_tui.models import (
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="strata-tui",
-        description="Real-time TUI dashboard for monitoring one or many Strata servers.",
+        description="Real-time TUI dashboard for monitoring Strata, llama.cpp, vLLM, and Ollama inference servers.",
     )
     p.add_argument(
         "-s",
@@ -44,14 +45,19 @@ def _build_parser() -> argparse.ArgumentParser:
         dest="servers",
         metavar="SPEC",
         help=(
-            "Target Strata server (repeatable): '[name=]http://host:8081"
-            "[,gpu=http://host:8089][,key=ENV_VAR]'"
+            "Target server (repeatable): '[name=]http://host:8081"
+            "[,backend=auto|strata|llamacpp|vllm|ollama][,gpu=http://host:8089][,key=ENV_VAR]'"
         ),
     )
     p.add_argument(
         "--url",
         default=None,
-        help="Single Strata server base URL (default: http://127.0.0.1:8081)",
+        help="Single inference server base URL (default: http://127.0.0.1:8081)",
+    )
+    p.add_argument(
+        "--backend",
+        default="auto",
+        help="Backend type for --url/default mode: auto, strata, llamacpp, vllm, ollama (default: auto)",
     )
     p.add_argument(
         "--gpu-agent-url",
@@ -121,6 +127,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def _resolve_targets(args: argparse.Namespace) -> tuple[list[ServerConfig], float]:
     interval = 1.0
     servers: list[ServerConfig] = []
+    cli_backend = normalize_backend(args.backend)
 
     if args.servers:
         for spec in args.servers:
@@ -130,6 +137,7 @@ def _resolve_targets(args: argparse.Namespace) -> tuple[list[ServerConfig], floa
             ServerConfig(
                 name=infer_server_name(args.url),
                 url=args.url.rstrip("/"),
+                backend=cli_backend,
                 gpu_agent=args.gpu_agent_url.rstrip("/") if args.gpu_agent_url else None,
                 enable_sysfs=False if args.no_sysfs else None,
             )
@@ -148,6 +156,7 @@ def _resolve_targets(args: argparse.Namespace) -> tuple[list[ServerConfig], floa
             ServerConfig(
                 name=infer_server_name(default_url),
                 url=default_url,
+                backend=cli_backend,
                 gpu_agent=args.gpu_agent_url.rstrip("/") if args.gpu_agent_url else None,
                 enable_sysfs=False if args.no_sysfs else None,
             )
@@ -167,7 +176,8 @@ def _print_single_once(snap: StrataSnapshot) -> int:
 
     model = snap.engine.get("model") or snap.v1_status.get("model") or "—"
     ver = snap.engine.get("version") or snap.v1_status.get("engine") or "—"
-    uptime = fmt_duration(snap.v1_status.get("uptime_s"))
+    uptime_val = snap.v1_status.get("uptime_s")
+    uptime_part = f", up {fmt_duration(uptime_val)}" if uptime_val is not None else ""
 
     live = snap.live
     state = str(live.get("state") or "idle").upper()
@@ -180,7 +190,8 @@ def _print_single_once(snap: StrataSnapshot) -> int:
     tbl.add_column("k", style="dim", width=18)
     tbl.add_column("v")
 
-    tbl.add_row("Model", f"[bold]{model}[/] (v{ver}, up {uptime})")
+    tbl.add_row("Backend", f"[cyan]{snap.backend}[/]")
+    tbl.add_row("Model", f"[bold]{model}[/] ({ver}{uptime_part})")
     tbl.add_row(
         "Live",
         f"[bold green]{state}[/]"
@@ -223,9 +234,10 @@ def _print_single_once(snap: StrataSnapshot) -> int:
         tbl.add_row("GPU Mem Free", f"{fmt_mib_auto(snap.engine.get('vram_free_mib'))} (via strata api)")
     if hw.get("ram_used") and hw.get("ram_total"):
         rpct = (float(hw["ram_used"]) / float(hw["ram_total"])) * 100.0
+        cpu_str = f" · CPU {float(hw['cpu']):.1f}%" if hw.get("cpu") is not None else ""
         tbl.add_row(
             "System RAM / CPU",
-            f"{fmt_bytes_gib(hw['ram_used'])} / {fmt_bytes_gib(hw['ram_total'])} ({rpct:.1f}%) · CPU {float(hw.get('cpu') or 0):.1f}%",
+            f"{fmt_bytes_gib(hw['ram_used'])} / {fmt_bytes_gib(hw['ram_total'])} ({rpct:.1f}%){cpu_str}",
         )
 
     tot = snap.totals
@@ -238,7 +250,16 @@ def _print_single_once(snap: StrataSnapshot) -> int:
         )
 
     cc = snap.conversation_cache
-    if cc:
+    if snap.slots:
+        busy_n = sum(1 for s in snap.slots if s.is_processing)
+        slot_bits = []
+        for s in snap.slots:
+            if s.is_processing:
+                slot_bits.append(f"#{s.id}:RUN({s.prompt_tokens:,}in/{s.decoded:,}out)")
+            else:
+                slot_bits.append(f"#{s.id}:idle")
+        tbl.add_row("Slots", f"{busy_n}/{len(snap.slots)} busy · " + " ".join(slot_bits))
+    elif cc and snap.backend == "strata":
         used_mib = float(cc.get("bytes") or 0) / (1024**2)
         p_tok = int(cc.get("prompt_tokens") or 0)
         r_tok = int(cc.get("reused_tokens") or 0)
@@ -247,6 +268,8 @@ def _print_single_once(snap: StrataSnapshot) -> int:
             "Conv KV Cache",
             f"{cc.get('parked', 0)}/{cc.get('slots', 0)} slots · {fmt_mib_auto(used_mib)}/{fmt_mib_auto(cc.get('budget_mib'))} · {reuse}",
         )
+    elif cc and cc.get("kv_cache_pct") is not None:
+        tbl.add_row("KV Cache", f"{float(cc['kv_cache_pct']):.1f}% used")
 
     tbl.add_row(
         "Session Totals",
@@ -267,6 +290,7 @@ def _print_fleet_once(snapshots: list[StrataSnapshot]) -> int:
     console = Console()
     tbl = Table(title="[bold cyan]STRATA FLEET SNAPSHOT[/]", border_style="cyan")
     tbl.add_column("Server", style="bold")
+    tbl.add_column("Engine", style="dim")
     tbl.add_column("Status")
     tbl.add_column("Model")
     tbl.add_column("Decode", justify="right")
@@ -282,6 +306,7 @@ def _print_fleet_once(snapshots: list[StrataSnapshot]) -> int:
         if not s.connected:
             tbl.add_row(
                 s.server_name,
+                s.backend,
                 "[bold red]OFFLINE[/]",
                 f"[red]{(s.error or 'unreachable')[:32]}[/]",
                 "—",
@@ -339,6 +364,7 @@ def _print_fleet_once(snapshots: list[StrataSnapshot]) -> int:
 
         tbl.add_row(
             s.server_name,
+            s.backend,
             status_str,
             model[:28],
             f"{tok_s:.1f}" if tok_s > 0.1 else "—",
