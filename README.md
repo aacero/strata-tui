@@ -3,7 +3,7 @@
 [![CI](https://github.com/aacero/strata-tui/actions/workflows/ci.yml/badge.svg)](https://github.com/aacero/strata-tui/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
-[![asciinema demo](https://img.shields.io/badge/asciinema-demo-39c5cf?logo=asciinema&logoColor=white)](https://asciinema.org/a/1275666)
+[![asciinema demo](https://img.shields.io/badge/asciinema-demo-39c5cf?logo=asciinema&logoColor=white)](https://asciinema.org/a/xO8bX8Hr1ukryeEV)
 
 Real-time terminal dashboard for monitoring one or many inference servers over HTTP — supporting [**Strata**](https://github.com/Niko1221/Strata), **`llama-server` (`llama.cpp`)**, **`vLLM` / `SGLang`**, and **`Ollama`** with automatic backend detection, a multi-server **Fleet Overview**, engine-aware internals (live thinking/answering tail, active `/slots`, KV/prompt cache reuse, `dflash2`/speculative decoding, seeded sparklines), and cross-platform **AMD Strix Halo / AMDGPU** GTT, **NVIDIA**, and host CPU/RAM/disk telemetry.
 
@@ -13,9 +13,9 @@ Try the interactive TUI right now with zero inference servers required (`--demo`
 uvx --from git+https://github.com/aacero/strata-tui.git strata-tui --demo
 ```
 
-[![strata-tui animated demo](docs/media/demo.gif)](https://asciinema.org/a/1275666)
+[![strata-tui animated demo](docs/media/demo.gif)](https://asciinema.org/a/xO8bX8Hr1ukryeEV)
 
-*Click the GIF or [watch the interactive terminal recording on asciinema](https://asciinema.org/a/1275666).*
+*Click the GIF or [watch the interactive terminal recording on asciinema](https://asciinema.org/a/xO8bX8Hr1ukryeEV).*
 
 <details>
 <summary><b>High-resolution static screenshots (Fleet Overview, Strata Node View &amp; llama.cpp View)</b></summary>
