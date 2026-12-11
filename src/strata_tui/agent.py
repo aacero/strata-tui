@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import hmac
 import json
 import os
@@ -136,3 +137,17 @@ def run_gpu_agent(
         pass
     finally:
         httpd.server_close()
+
+
+def main(argv: list[str] | None = None) -> None:
+    """Stdlib-only CLI entrypoint (`python3 -m strata_tui.agent`) for hosts without uv/httpx."""
+    p = argparse.ArgumentParser(description="Read-only GPU/host telemetry HTTP exporter")
+    p.add_argument("--host", default="0.0.0.0", help="Bind address (default: 0.0.0.0)")
+    p.add_argument("--port", type=int, default=8089, help="Bind port (default: 8089)")
+    p.add_argument("--token-env", default=None, help="Env var holding optional Bearer token")
+    args = p.parse_args(argv)
+    run_gpu_agent(host=args.host, port=args.port, token_env=args.token_env)
+
+
+if __name__ == "__main__":
+    main()

@@ -153,6 +153,31 @@ def read_sysfs_gpu(drm_root: Path = Path("/sys/class/drm")) -> SysfsGpuInfo | No
     return info
 
 
+def read_intel_gpu(drm_root: Path = Path("/sys/class/drm")) -> SysfsGpuInfo | None:
+    """Read Intel i915/Xe iGPU frequency from Linux DRM sysfs if present."""
+    if not drm_root.is_dir():
+        return None
+    try:
+        entries = sorted(os.listdir(drm_root))
+    except OSError:
+        return None
+    for name in entries:
+        if not _CARD_RE.match(name):
+            continue
+        card_dir = drm_root / name
+        vendor = _read_text(card_dir / "device" / "vendor")
+        freq_mhz = _read_int(card_dir / "gt_cur_freq_mhz") or _read_int(card_dir / "gt_act_freq_mhz")
+        if vendor == "0x8086" or freq_mhz is not None:
+            if vendor not in (None, "0x8086"):
+                continue
+            return SysfsGpuInfo(
+                card=name,
+                gpu_name="Intel Iris Xe / iGPU",
+                sclk_mhz=float(freq_mhz) if freq_mhz is not None else None,
+            )
+    return None
+
+
 def read_nvidia_smi() -> SysfsGpuInfo | None:
     """Query first NVIDIA GPU via nvidia-smi if installed."""
     exe = shutil.which("nvidia-smi")
@@ -439,6 +464,8 @@ def read_local_hardware(
             gpu.gpu_name = _detect_amd_gpu_name(dev_path, host.cpu_name)
     elif include_nvidia:
         gpu = read_nvidia_smi()
+    if gpu is None:
+        gpu = read_intel_gpu(drm_root=drm_root)
 
     has_host = any(
         v is not None

@@ -14,7 +14,8 @@ Screen {
 }
 
 #server-tabs {
-    height: 1;
+    height: auto;
+    min-height: 1;
     background: #0d1117;
     padding: 0 1;
     color: #8b949e;

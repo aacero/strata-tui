@@ -43,14 +43,23 @@ class ServerConfig:
     backend: str = "auto"
     gpu_agent: str | None = None
     api_key_env: str | None = None
+    api_key_file: str | None = None
     gpu_agent_token_env: str | None = None
     enable_sysfs: bool | None = None
 
     def resolve_api_key(self) -> str | None:
-        if not self.api_key_env:
-            return None
-        val = os.environ.get(self.api_key_env, "").strip()
-        return val or None
+        if self.api_key_env:
+            val = os.environ.get(self.api_key_env, "").strip()
+            if val:
+                return val
+        if self.api_key_file:
+            try:
+                val = Path(self.api_key_file).expanduser().read_text(encoding="utf-8").strip()
+                if val:
+                    return val
+            except OSError:
+                return None
+        return None
 
     def resolve_gpu_agent_token(self) -> str | None:
         if not self.gpu_agent_token_env:
@@ -104,6 +113,7 @@ def parse_server_spec(spec: str, *, disable_sysfs: bool = False) -> ServerConfig
     backend = "auto"
     gpu_agent: str | None = None
     api_key_env: str | None = None
+    api_key_file: str | None = None
     gpu_agent_token_env: str | None = None
 
     for extra in parts[1:]:
@@ -118,6 +128,8 @@ def parse_server_spec(spec: str, *, disable_sysfs: bool = False) -> ServerConfig
             gpu_agent = v
         elif k in ("key", "api_key_env"):
             api_key_env = v
+        elif k in ("key_file", "api_key_file"):
+            api_key_file = v
         elif k in ("gpu_token", "gpu_agent_token_env"):
             gpu_agent_token_env = v
         else:
@@ -129,6 +141,7 @@ def parse_server_spec(spec: str, *, disable_sysfs: bool = False) -> ServerConfig
         backend=backend,
         gpu_agent=gpu_agent.rstrip("/") if gpu_agent else None,
         api_key_env=api_key_env,
+        api_key_file=api_key_file,
         gpu_agent_token_env=gpu_agent_token_env,
         enable_sysfs=False if disable_sysfs else None,
     )
@@ -168,6 +181,7 @@ def load_toml_config(path: Path, *, disable_sysfs: bool = False) -> AppConfig:
                 ),
                 gpu_agent=gpu_agent,
                 api_key_env=str(item["api_key_env"]).strip() if item.get("api_key_env") else None,
+                api_key_file=str(item["api_key_file"]).strip() if item.get("api_key_file") else None,
                 gpu_agent_token_env=(
                     str(item["gpu_agent_token_env"]).strip()
                     if item.get("gpu_agent_token_env")

@@ -12,7 +12,7 @@ from strata_tui.agent import create_gpu_agent_server
 from strata_tui.app import StrataDashboardApp
 from strata_tui.client import StrataPoller, parse_prometheus_metrics
 from strata_tui.config import ServerConfig, load_toml_config, parse_server_spec
-from strata_tui.hardware import HostMetricsReader, is_local_url, read_sysfs_gpu
+from strata_tui.hardware import HostMetricsReader, is_local_url, read_intel_gpu, read_sysfs_gpu
 from strata_tui.modals import EventsModal, HelpModal, RequestDetailModal
 from strata_tui.models import (
     ActiveRequest,
@@ -790,3 +790,46 @@ async def test_llamacpp_and_vllm_render_in_dashboard() -> None:
         text2 = console.export_text()
         assert "vLLM" in text2
         assert "KV Cache & Prefix Reuse" in text2
+
+
+def test_api_key_file_and_intel_gpu(tmp_path: Path) -> None:
+    key_file = tmp_path / "palatka.key"
+    key_file.write_text("  secret-bearer-token \n", encoding="utf-8")
+    cfg = ServerConfig(
+        name="palatka",
+        url="http://100.69.69.3:8081",
+        api_key_file=str(key_file),
+    )
+    assert cfg.resolve_api_key() == "secret-bearer-token"
+
+    spec = parse_server_spec("palatka=http://100.69.69.3:8081,key_file=/tmp/k")
+    assert spec.api_key_file == "/tmp/k"
+
+    drm = tmp_path / "drm"
+    card = drm / "card1"
+    (card / "device").mkdir(parents=True)
+    (card / "device" / "vendor").write_text("0x8086\n")
+    (card / "gt_cur_freq_mhz").write_text("1150\n")
+    intel = read_intel_gpu(drm_root=drm)
+    assert intel is not None
+    assert intel.card == "card1"
+    assert intel.sclk_mhz == pytest.approx(1150.0)
+
+
+def test_merge_host_hardware_populates_discrete_nvidia_vram() -> None:
+    poller = StrataPoller(url="http://100.69.69.3:8081", name="palatka", enable_sysfs=False)
+    snap = StrataSnapshot(url="http://100.69.69.3:8081", server_name="palatka", backend="llamacpp")
+    nv = SysfsGpuInfo(
+        card="nvidia0",
+        gpu_name="NVIDIA GeForce GTX 1660 SUPER",
+        gpu_busy_pct=12.0,
+        temp_c=42.0,
+        power_w=18.5,
+        vram_used_bytes=5011 * 1024 * 1024,
+        vram_total_bytes=6144 * 1024 * 1024,
+    )
+    poller._merge_host_hardware(snap, nv)
+    assert snap.hardware["gpu_mem_used"] == nv.vram_used_bytes
+    assert snap.hardware["gpu_mem_total"] == nv.vram_total_bytes
+    assert snap.hardware["gpu_util"] == 12.0
+    assert snap.hardware_static["gpu_name"] == "NVIDIA GeForce GTX 1660 SUPER"

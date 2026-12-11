@@ -878,6 +878,17 @@ class StrataPoller:
             hw["gpu_pcie_gen"] = sysfs_gpu.pcie_gen
         if sysfs_gpu.pcie_width is not None and hw.get("gpu_pcie_width") is None:
             hw["gpu_pcie_width"] = sysfs_gpu.pcie_width
+        if sysfs_gpu.gtt_total_bytes is None:
+            if sysfs_gpu.vram_used_bytes is not None and hw.get("gpu_mem_used") is None:
+                hw["gpu_mem_used"] = sysfs_gpu.vram_used_bytes
+            if sysfs_gpu.vram_total_bytes is not None and hw.get("gpu_mem_total") is None:
+                hw["gpu_mem_total"] = sysfs_gpu.vram_total_bytes
+            if sysfs_gpu.gpu_busy_pct is not None and hw.get("gpu_util") is None:
+                hw["gpu_util"] = sysfs_gpu.gpu_busy_pct
+            if sysfs_gpu.temp_c is not None and hw.get("gpu_temp") is None:
+                hw["gpu_temp"] = sysfs_gpu.temp_c
+            if sysfs_gpu.power_w is not None and hw.get("gpu_power") is None:
+                hw["gpu_power"] = sysfs_gpu.power_w
 
     def _merge_requests(self, rows: list[Any]) -> None:
         for item in rows:
