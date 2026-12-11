@@ -25,6 +25,7 @@ from strata_tui.models import (
 MAX_HISTORY_POINTS = 90
 MAX_REQUEST_HISTORY = 200
 MAX_EVENTS = 200
+STATIC_META_TTL_S = 60.0
 
 _PROM_LINE_RE = re.compile(
     r"^([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{[^}]*\})?\s+([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|[+-]?[Ii]nf|[Nn]a[Nn])(?:\s+\d+)?$"
@@ -79,6 +80,7 @@ class StrataPoller:
         self.api_key = api_key
         self.gpu_agent_token = gpu_agent_token
         self.enable_sysfs = is_local_url(self.url) if enable_sysfs is None else enable_sysfs
+        self.meta_ttl_s = STATIC_META_TTL_S
 
         self._client: httpx.AsyncClient | None = None
         self._gpu_client: httpx.AsyncClient | None = None
@@ -108,6 +110,9 @@ class StrataPoller:
         self._llama_last_slot_decoded: dict[int, tuple[int | None, int, int]] = {}
         self._llama_tok_s_ema: float = 0.0
         self._llama_prefill_ema: float = 0.0
+
+        # Cached slow-changing metadata (/props, /v1/models, /api/tags, /api/version)
+        self._meta_cache: dict[str, tuple[float, Any]] = {}
 
     @classmethod
     def from_config(cls, cfg: ServerConfig, timeout: float = 2.5) -> StrataPoller:
@@ -178,6 +183,21 @@ class StrataPoller:
             return None, f"{path}: {exc}"
         except ValueError as exc:
             return None, f"{path}: invalid JSON ({exc})"
+
+    async def _fetch_cached_json(self, path: str) -> tuple[Any | None, str | None]:
+        """Return cached JSON for static/slow-changing endpoints unless TTL expired."""
+        now_mono = time.monotonic()
+        cached = self._meta_cache.get(path)
+        if cached is not None and (now_mono - cached[0]) < self.meta_ttl_s:
+            return cached[1], None
+        data, err = await self._fetch_json(path)
+        if data is not None:
+            self._meta_cache[path] = (now_mono, data)
+            return data, None
+        # Fall back to stale cached value on transient fetch error if available
+        if cached is not None:
+            return cached[1], err
+        return None, err
 
     async def _fetch_text(self, path: str) -> tuple[str | None, str | None, int | None]:
         client = self._ensure_client()
@@ -273,8 +293,10 @@ class StrataPoller:
             snap = await self._poll_strata(t0)
 
         # If auto-detection guessed wrong or server switched engines while disconnected, retry detection
-        if not snap.connected and self.configured_backend == "auto":
-            self.resolved_backend = None
+        if not snap.connected:
+            self._meta_cache.clear()
+            if self.configured_backend == "auto":
+                self.resolved_backend = None
 
         self._attach_buffers(snap)
         return snap
@@ -356,9 +378,9 @@ class StrataPoller:
     async def _poll_llamacpp(self, t0: float) -> StrataSnapshot:
         (props, props_err), (slots_raw, slots_err), (v1_models, _), (metrics_txt, _, metrics_code), hw_res = (
             await asyncio.gather(
-                self._fetch_json("/props"),
+                self._fetch_cached_json("/props"),
                 self._fetch_json("/slots"),
-                self._fetch_json("/v1/models"),
+                self._fetch_cached_json("/v1/models"),
                 self._fetch_text("/metrics"),
                 self._collect_hardware(),
             )
@@ -684,7 +706,7 @@ class StrataPoller:
     async def _poll_vllm(self, t0: float) -> StrataSnapshot:
         (metrics_txt, metrics_err, _), (v1_models, _), hw_res = await asyncio.gather(
             self._fetch_text("/metrics"),
-            self._fetch_json("/v1/models"),
+            self._fetch_cached_json("/v1/models"),
             self._collect_hardware(),
         )
         now_mono = time.monotonic()
@@ -783,8 +805,8 @@ class StrataPoller:
     async def _poll_ollama(self, t0: float) -> StrataSnapshot:
         (ps_data, ps_err), (ver_data, _), (tags_data, _), hw_res = await asyncio.gather(
             self._fetch_json("/api/ps"),
-            self._fetch_json("/api/version"),
-            self._fetch_json("/api/tags"),
+            self._fetch_cached_json("/api/version"),
+            self._fetch_cached_json("/api/tags"),
             self._collect_hardware(),
         )
         latency_ms = (time.monotonic() - t0) * 1000.0

@@ -46,6 +46,9 @@ def build_gpu_payload(
 class _GpuAgentHTTPServer(ThreadingHTTPServer):
     """ThreadingHTTPServer that suppresses noisy tracebacks on client disconnect."""
 
+    allow_reuse_address = True
+    daemon_threads = True
+
     def handle_error(self, request: Any, client_address: Any) -> None:
         exc = sys.exc_info()[1]
         if isinstance(exc, (BrokenPipeError, ConnectionResetError)):
@@ -67,6 +70,7 @@ def create_gpu_agent_server(
     host_reader.read()
 
     class GpuAgentHandler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
         server_version = f"strata-gpu-agent/{__version__}"
 
         def log_message(self, format: str, *args: Any) -> None:

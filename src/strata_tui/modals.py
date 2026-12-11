@@ -184,7 +184,7 @@ class HelpModal(ModalScreen[None]):
             ("e", "Open Telemetry Activity Events log"),
             ("Enter", "Drill into server (Fleet) or inspect request (Node)"),
             ("↑ / ↓ / PgUp / PgDn", "Scroll table"),
-            ("+ / -", "Faster / slower polling interval (0.5s – 5.0s)"),
+            ("+ / -", "Faster / slower polling interval (0.5s – 30s)"),
             ("?", "Toggle this help screen"),
         ]
         for key, desc in shortcuts:

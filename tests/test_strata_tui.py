@@ -838,3 +838,35 @@ def test_merge_host_hardware_populates_discrete_nvidia_vram() -> None:
     assert snap.hardware["gpu_mem_total"] == nv.vram_total_bytes
     assert snap.hardware["gpu_util"] == 12.0
     assert snap.hardware_static["gpu_name"] == "NVIDIA GeForce GTX 1660 SUPER"
+
+
+@pytest.mark.asyncio
+async def test_llamacpp_poller_caches_static_metadata() -> None:
+    """Verify /props and /v1/models are cached for meta_ttl_s while /slots and /metrics poll live."""
+    hits: dict[str, int] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        hits[path] = hits.get(path, 0) + 1
+        if path == "/props":
+            return httpx.Response(200, json={"model_alias": "m", "total_slots": 1, "default_generation_settings": {"n_ctx": 8192}})
+        if path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "m"}]})
+        if path == "/slots":
+            return httpx.Response(200, json=[{"id": 0, "n_ctx": 8192, "is_processing": False}])
+        if path == "/metrics":
+            return httpx.Response(200, text="llamacpp:prompt_tokens_total 10\n")
+        return httpx.Response(404)
+
+    poller = StrataPoller(url="http://mock:8081", backend="llamacpp", enable_sysfs=False)
+    poller._client = httpx.AsyncClient(base_url="http://mock:8081", transport=httpx.MockTransport(handler))
+    try:
+        for _ in range(3):
+            snap = await poller.poll()
+            assert snap.connected is True
+        assert hits["/props"] == 1
+        assert hits["/v1/models"] == 1
+        assert hits["/slots"] == 3
+        assert hits["/metrics"] == 3
+    finally:
+        await poller.close()

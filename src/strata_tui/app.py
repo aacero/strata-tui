@@ -39,7 +39,7 @@ from strata_tui.widgets import (
     TopBar,
 )
 
-POLL_INTERVALS = [0.5, 1.0, 2.0, 5.0]
+POLL_INTERVALS = [0.5, 1.0, 2.0, 5.0, 10.0, 30.0]
 
 
 class StrataDashboardApp(App[None]):
