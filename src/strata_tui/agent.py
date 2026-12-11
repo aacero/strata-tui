@@ -6,6 +6,7 @@ import hmac
 import json
 import os
 import socket
+import sys
 import time
 from dataclasses import asdict
 from http import HTTPStatus
@@ -39,6 +40,16 @@ def build_gpu_payload(
     if info is not None:
         payload.update(asdict(info))
     return payload
+
+
+class _GpuAgentHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer that suppresses noisy tracebacks on client disconnect."""
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (BrokenPipeError, ConnectionResetError)):
+            return
+        super().handle_error(request, client_address)
 
 
 def create_gpu_agent_server(
@@ -105,7 +116,7 @@ def create_gpu_agent_server(
 
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
-    return ThreadingHTTPServer((host, port), GpuAgentHandler)
+    return _GpuAgentHTTPServer((host, port), GpuAgentHandler)
 
 
 def run_gpu_agent(

@@ -374,6 +374,17 @@ async def test_gpu_agent_http_and_auth(tmp_path: Path) -> None:
             assert gpu.gpu_busy_pct == 88.0
         finally:
             await poller.close()
+
+        # Verify early client disconnect (BrokenPipeError) does not crash or emit traceback
+        import socket
+
+        with socket.create_connection(("127.0.0.1", port), timeout=1.0) as sock:
+            sock.sendall(b"GET /gpu HTTP/1.1\r\nHost: localhost\r\n")
+            sock.close()
+        # Server should remain responsive immediately after an aborted client connection
+        async with httpx.AsyncClient() as client:
+            ok2 = await client.get(f"{base}/health")
+            assert ok2.status_code == 200
     finally:
         httpd.shutdown()
         httpd.server_close()
