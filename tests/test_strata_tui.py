@@ -441,7 +441,7 @@ async def test_multi_server_fleet_navigation() -> None:
         await pilot.press("0")
         assert app._selected is None
 
-        # Tab / Shift+Tab / '/' cycle views cleanly
+        # Tab / Shift+Tab / '/', left/right arrows, and '<' / '>' cycle views cleanly
         await pilot.press("tab")
         assert app._selected == 0
         await pilot.press("slash")
@@ -450,6 +450,29 @@ async def test_multi_server_fleet_navigation() -> None:
         assert app._selected == 0
         await pilot.press("shift+tab")
         assert app._selected is None
+
+        # Left/right arrow keys override DataTable scroll cleanly
+        await pilot.press("right")
+        assert app._selected == 0
+        await pilot.press("right")
+        assert app._selected == 1
+        await pilot.press("left")
+        assert app._selected == 0
+        await pilot.press("left")
+        assert app._selected is None
+
+        # '<' / '>' cycle views too
+        await pilot.press("greater_than_sign")
+        assert app._selected == 0
+        await pilot.press("less_than_sign")
+        assert app._selected is None
+
+        # Modals ignore left/right view cycling while open
+        await pilot.press("question_mark")
+        await pilot.pause(0.05)
+        await pilot.press("right")
+        assert app._selected is None
+        await pilot.press("escape")
 
 
 @pytest.mark.asyncio

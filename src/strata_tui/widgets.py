@@ -215,7 +215,7 @@ class ServerTabBar(Static):
             else:
                 out.append(label, style="#c9d1d9 on #21262d")
 
-        out.append("   (0 fleet · 1-9 node · Tab / [ ] cycle)", style="#6e7681")
+        out.append("   (0 fleet · 1-9 node · ←/→ < > [ ] Tab)", style="#6e7681")
         self.update(out)
 
 
