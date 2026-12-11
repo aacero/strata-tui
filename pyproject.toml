@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "strata-tui"
-version = "0.1.0"
+version = "0.2.0"
 description = "Real-time TUI dashboard for monitoring Strata, llama.cpp (llama-server), vLLM/SGLang, and Ollama inference servers (fleet view, host/GPU telemetry, and remote agent)"
 readme = "README.md"
 license = { file = "LICENSE" }

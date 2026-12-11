@@ -8,7 +8,7 @@
 Real-time terminal dashboard for monitoring one or many inference servers over HTTP — supporting [**Strata**](https://github.com/Niko1221/Strata), **`llama-server` (`llama.cpp`)**, **`vLLM` / `SGLang`**, and **`Ollama`** with automatic backend detection, a multi-server **Fleet Overview**, engine-aware internals (live thinking/answering tail, active `/slots`, KV/prompt cache reuse, `dflash2`/speculative decoding, seeded sparklines), and cross-platform **AMD Strix Halo / AMDGPU** GTT, **NVIDIA**, and host CPU/RAM/disk telemetry.
 
 ### Live Demo
-Try the interactive TUI right now with zero Strata servers required (`--demo` simulates a 3-node Strix Halo + RTX 4090 fleet):
+Try the interactive TUI right now with zero inference servers required (`--demo` simulates a 4-node Strix Halo Strata + `llama.cpp` + RTX 4090 fleet):
 ```bash
 uvx --from git+https://github.com/aacero/strata-tui.git strata-tui --demo
 ```
@@ -18,13 +18,16 @@ uvx --from git+https://github.com/aacero/strata-tui.git strata-tui --demo
 *Click the GIF or [watch the interactive terminal recording on asciinema](https://asciinema.org/a/1275666).*
 
 <details>
-<summary><b>High-resolution static screenshots (Fleet Overview & Node View)</b></summary>
+<summary><b>High-resolution static screenshots (Fleet Overview, Strata Node View &amp; llama.cpp View)</b></summary>
 
 #### Fleet Overview (`0` / `f`)
 ![strata-tui Fleet Overview](docs/media/fleet-view.png)
 
-#### Single-Node Deep Dive (`1`–`9` or `Enter`)
+#### Single-Node Deep Dive — Strata (`1`–`9` or `Enter`)
 ![strata-tui Node View](docs/media/node-view.png)
+
+#### Single-Node Deep Dive — `llama.cpp` (`llama-server`)
+![strata-tui llama.cpp View](docs/media/llamacpp-view.png)
 
 </details>
 
@@ -113,14 +116,16 @@ interval = 1.0
 [[servers]]
 name = "strix-01"
 url = "http://100.64.0.10:8081"
-# backend = "auto"                     # auto | strata | llamacpp | vllm | ollama
-gpu_agent = "http://100.64.0.10:8089"  # optional: remote GPU/GTT + host CPU/RAM/disk
-# api_key_env = "STRATA_API_KEY"       # optional: Bearer token env var
+# backend = "auto"                          # auto | strata | llamacpp | vllm | ollama
+gpu_agent = "http://100.64.0.10:8089"       # optional: remote GPU/GTT + host CPU/RAM/disk
+# api_key_env = "STRATA_API_KEY"            # optional: Bearer token env var
+# api_key_file = "~/.config/strata-tui/node.key"  # or read token from file
 
 [[servers]]
 name = "rtx-box"
-url = "http://100.64.0.12:8081"        # discrete GPU: VRAM read directly from Strata /metrics or nvidia-smi
+url = "http://100.64.0.12:8081"             # discrete GPU: VRAM read directly from Strata /metrics or nvidia-smi
 ```
+*(Static model/backend metadata such as `/props`, `/v1/models`, and `/api/tags` is cached for 60s to minimize polling traffic on metered links and automatically refreshed when a server reconnects.)*
 
 ### Demo mode (no Strata server needed)
 Explore the full interactive Fleet & Node views with simulated data — also safe for recording screencasts or `asciinema` demos without exposing real hostnames or IPs:
@@ -137,15 +142,18 @@ strata-tui --once
 
 ---
 
-## Optional Remote `--gpu-agent` (AMD Strix Halo / NVIDIA / Host Telemetry)
+## Optional Remote `--gpu-agent` (AMD Strix Halo / Intel iGPU / NVIDIA / macOS / Host Telemetry)
 
 On unified-memory AMD APUs (like Ryzen AI MAX+ 395 / Radeon 8060S), Linux exposes the real unified GPU pool via `/sys/class/drm/card*/device/mem_info_gtt_*` and GPU clock via `hwmon/freq1_input`. When monitoring non-Strata engines (like `llama-server`, `vLLM`, or `Ollama`), engines don't report host CPU/RAM/disk or GPU stats themselves.
 
-`strata-tui` includes a tiny, stdlib-only, read-only HTTP exporter (`GET /health`, `GET /gpu`, `GET /host`) that serves AMDGPU sysfs (or `nvidia-smi`) together with Linux `/proc` CPU, System RAM, and disk I/O:
+`strata-tui` includes a tiny, stdlib-only, read-only HTTP exporter (`GET /health`, `GET /gpu`, `GET /host`) that supports **AMD Strix Halo / AMDGPU** sysfs, **Intel iGPU** (`i915` / `xe` sysfs + `coretemp`), **NVIDIA** (`nvidia-smi`), and **macOS / Apple Silicon** together with CPU, RAM, and disk I/O:
 
 ```bash
-# Run in foreground
+# Run in foreground via CLI
 strata-tui --gpu-agent --host 0.0.0.0 --port 8089
+
+# Or run directly with system Python (zero third-party deps required on headless servers)
+PYTHONPATH=src python3 -m strata_tui.agent --host 0.0.0.0 --port 8089
 
 # Optional Bearer token authentication
 STRATA_GPU_TOKEN=your-secret strata-tui --gpu-agent --agent-token-env STRATA_GPU_TOKEN
@@ -176,7 +184,7 @@ systemctl --user enable --now strata-gpu-agent.service
 | `e` | Open `/v1/telemetry` Activity Events modal |
 | `Space` | Pause / resume polling |
 | `r` | Force immediate refresh |
-| `+` / `-` | Faster / slower polling interval (`0.5s` – `5.0s`) |
+| `+` / `-` | Faster / slower polling interval (`0.5s` – `30s`) |
 | `?` | Help modal |
 | `q` / `Ctrl+C` | Quit |
 

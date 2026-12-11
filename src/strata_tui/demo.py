@@ -11,6 +11,7 @@ from strata_tui.models import (
     ActiveRequest,
     ActivityEvent,
     CompletedRequest,
+    SlotInfo,
     StrataSnapshot,
     SysfsGpuInfo,
 )
@@ -19,18 +20,28 @@ DEMO_SERVERS: list[ServerConfig] = [
     ServerConfig(
         name="strix-01",
         url="http://100.64.0.10:8081",
+        backend="strata",
         gpu_agent="http://100.64.0.10:8089",
         enable_sysfs=False,
     ),
     ServerConfig(
         name="strix-02",
         url="http://100.64.0.11:8081",
+        backend="strata",
         gpu_agent="http://100.64.0.11:8089",
+        enable_sysfs=False,
+    ),
+    ServerConfig(
+        name="llama-box",
+        url="http://100.64.0.13:8081",
+        backend="llamacpp",
+        gpu_agent="http://100.64.0.13:8089",
         enable_sysfs=False,
     ),
     ServerConfig(
         name="rtx-workstation",
         url="http://100.64.0.12:8081",
+        backend="strata",
         enable_sysfs=False,
     ),
 ]
@@ -99,6 +110,13 @@ class DemoFleetPoller:
         self._rtx_pwr = _seed_wave(170.0, 145.0, 60, 2.1)
         self._rtx_tmp = _seed_wave(51.0, 14.0, 60, 2.1)
         self._rtx_ram = _seed_wave(29.0, 0.3, 60, 0.0)
+
+        self._llama_tok = _seed_wave(68.0, 12.0, 60, 0.9)
+        self._llama_gpu = _seed_wave(92.0, 6.0, 60, 1.3)
+        self._llama_pwr = _seed_wave(94.0, 14.0, 60, 0.8)
+        self._llama_tmp = _seed_wave(64.0, 2.0, 60, 0.5)
+        self._llama_gtt = _seed_wave(36.9, 0.2, 60, 0.0)
+        self._llama_ram = _seed_wave(68.4, 0.3, 60, 0.0)
 
         now = time.time()
         self._s1_completed: list[CompletedRequest] = [
@@ -212,6 +230,38 @@ class DemoFleetPoller:
                     "decode_tok_s": 118.4,
                     "drafts_offered": 1820,
                     "drafts_accepted": 1365,
+                }
+            ),
+        ]
+        self._llama_completed: list[CompletedRequest] = [
+            CompletedRequest.from_dict(
+                {
+                    "id": "s0:84210",
+                    "time": now - 22,
+                    "duration_s": 31.6,
+                    "finish": "stop",
+                    "prompt_tokens": 16420,
+                    "reused": 11200,
+                    "output_tokens": 1480,
+                    "first_engine_token_s": 1.12,
+                    "prompt_read": 5220,
+                    "decode_ms": 30480.0,
+                    "decode_tok_s": 48.6,
+                }
+            ),
+            CompletedRequest.from_dict(
+                {
+                    "id": "s1:84195",
+                    "time": now - 84,
+                    "duration_s": 19.4,
+                    "finish": "stop",
+                    "prompt_tokens": 6120,
+                    "reused": 4300,
+                    "output_tokens": 890,
+                    "first_engine_token_s": 0.85,
+                    "prompt_read": 1820,
+                    "decode_ms": 18550.0,
+                    "decode_tok_s": 48.0,
                 }
             ),
         ]
@@ -540,7 +590,150 @@ class DemoFleetPoller:
             hist_ram_gib=list(self._s2_ram),
         )
 
-        # --- Node 3: rtx-workstation (discrete 4090, alternates bursts and idle) ---
+        # --- Node 3: llama-box (llama.cpp Vulkan RADV, 2/4 slots active) ---
+        ltok = round(74.0 + 7.5 * math.sin(t * 0.45), 1)
+        lgpu = round(93.0 + 5.0 * math.sin(t * 0.3), 1)
+        lpwr = round(96.0 + 10.0 * math.sin(t * 0.35), 1)
+        ltmp = round(65.0 + 1.8 * math.sin(t * 0.25), 1)
+        self._llama_tok.append(ltok)
+        self._llama_gpu.append(lgpu)
+        self._llama_pwr.append(lpwr)
+        self._llama_tmp.append(ltmp)
+        self._llama_gtt.append(36.9)
+        self._llama_ram.append(68.4)
+
+        llama_slots = [
+            SlotInfo(
+                id=0,
+                n_ctx=262144,
+                is_processing=True,
+                id_task=84301,
+                prompt_tokens=18400,
+                prompt_processed=6200,
+                prompt_cached=12200,
+                decoded=620 + (t % 18) * 38,
+            ),
+            SlotInfo(
+                id=1,
+                n_ctx=262144,
+                is_processing=True,
+                id_task=84304,
+                prompt_tokens=9450,
+                prompt_processed=4100,
+                prompt_cached=5350,
+                decoded=210 + (t % 15) * 34,
+            ),
+            SlotInfo(id=2, n_ctx=262144, is_processing=False),
+            SlotInfo(id=3, n_ctx=262144, is_processing=False),
+        ]
+
+        s_llama = StrataSnapshot(
+            url="http://100.64.0.13:8081",
+            server_name="llama-box",
+            backend="llamacpp",
+            capabilities={"slots", "prompt_cache", "prometheus_metrics"},
+            gpu_source="gpu-agent",
+            connected=True,
+            sampled_at=now,
+            poll_latency_ms=4.8,
+            engine={
+                "model": "qwen4-35b-a3b-q6_k",
+                "version": "b13112",
+                "max_context": 262144,
+                "kv": "Q6_K",
+                "drafting": "none",
+                "total_slots": 4,
+                "active_slots": 2,
+                "modalities": ["vision", "video"],
+                "metrics_enabled": True,
+            },
+            live={
+                "state": "generating",
+                "phase": "generating",
+                "queued": 0,
+                "tok_s": ltok,
+                "tok_s_mean": 71.4,
+                "prefill_tok_s_mean": 1140.0,
+                "prompt_tokens": 27850,
+                "reused": 17550,
+                "generated": llama_slots[0].decoded + llama_slots[1].decoded,
+                "elapsed_s": 14.2 + (t % 18),
+            },
+            status={"busy": True, "phase": "generating"},
+            v1_status={"model": "qwen4-35b-a3b-q6_k", "engine": "b13112"},
+            conversation_cache={
+                "enabled": True,
+                "slots": 4,
+                "parked": 2,
+                "prompt_tokens": 1_240_000,
+                "reused_tokens": 868_000,
+                "busy_slots_per_decode": 1.84,
+                "n_tokens_max": 86350,
+            },
+            totals={
+                "requests": 142,
+                "prompt_tokens": 1_240_000,
+                "reused": 868_000,
+                "output_tokens": 194_200 + t * 72,
+                "decode_ms": 2_720_000.0,
+            },
+            hardware={
+                "gpu_util": lgpu,
+                "gpu_temp": ltmp,
+                "gpu_power": lpwr,
+                "gpu_pcie_gen": 4,
+                "gpu_pcie_width": 16,
+                "cpu": 9.4,
+                "ram_used": int(68.4 * (1024**3)),
+                "ram_total": int(122.2 * (1024**3)),
+                "disk_read_mb": 0.0,
+                "disk_write_mb": 0.1,
+            },
+            hardware_static=dict(s1.hardware_static),
+            sysfs_gpu=SysfsGpuInfo(
+                card="card1",
+                gtt_used_bytes=int(36.9 * (1024**3)),
+                gtt_total_bytes=int(112.0 * (1024**3)),
+                vram_used_bytes=int(180 * (1024**2)),
+                vram_total_bytes=int(512 * (1024**2)),
+                gpu_busy_pct=lgpu,
+                temp_c=ltmp,
+                power_w=lpwr,
+                sclk_mhz=2750.0,
+            ),
+            slots=llama_slots,
+            active_requests=[
+                ActiveRequest(
+                    id=f"s0:{llama_slots[0].id_task}",
+                    state="admitted",
+                    queued_at=now - 14.2,
+                    admitted_at=now - 14.0,
+                    prompt_tokens=llama_slots[0].prompt_tokens,
+                    first_engine_token_s=0.95,
+                    generated=llama_slots[0].decoded,
+                    prompt_read=llama_slots[0].prompt_processed,
+                ),
+                ActiveRequest(
+                    id=f"s1:{llama_slots[1].id_task}",
+                    state="admitted",
+                    queued_at=now - 7.1,
+                    admitted_at=now - 6.9,
+                    prompt_tokens=llama_slots[1].prompt_tokens,
+                    first_engine_token_s=0.78,
+                    generated=llama_slots[1].decoded,
+                    prompt_read=llama_slots[1].prompt_processed,
+                ),
+            ],
+            completed_requests=list(self._llama_completed),
+            hist_tok_s=list(self._llama_tok),
+            hist_gpu_util=list(self._llama_gpu),
+            hist_gpu_power=list(self._llama_pwr),
+            hist_gpu_temp=list(self._llama_tmp),
+            hist_gtt_gib=list(self._llama_gtt),
+            hist_ram_gib=list(self._llama_ram),
+        )
+
+        # --- Node 4: rtx-workstation (discrete 4090, alternates bursts and idle) ---
         rtx_busy = (t % 14) >= 6
         tok3 = round(116.0 + 8.0 * math.sin(t * 0.8), 1) if rtx_busy else 0.0
         gpu3 = 94.0 if rtx_busy else 2.0
@@ -664,4 +857,4 @@ class DemoFleetPoller:
             hist_ram_gib=list(self._rtx_ram),
         )
 
-        return [s1, s2, s3]
+        return [s1, s2, s_llama, s3]

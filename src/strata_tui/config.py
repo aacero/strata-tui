@@ -87,7 +87,7 @@ def infer_server_name(url: str) -> str:
 
 
 def parse_server_spec(spec: str, *, disable_sysfs: bool = False) -> ServerConfig:
-    """Parse a --server flag like 'alpaca=http://host:8081[,gpu=http://host:8089][,key=ENV]'.
+    """Parse a --server flag like 'strix-01=http://host:8081[,gpu=http://host:8089][,key=ENV]'.
 
     Also accepts bare URLs like 'http://host:8081'.
     """

@@ -4,12 +4,12 @@
 interval = 1.0
 
 [[servers]]
-name = "alpaca"
+name = "strix-01"
 url = "http://100.64.0.10:8081"
 # backend = "auto"                      # auto | strata | llamacpp | vllm | ollama
 gpu_agent = "http://100.64.0.10:8089"  # optional: enables remote GPU/GTT + host CPU/RAM/disk telemetry
 # api_key_env = "STRATA_API_KEY"        # optional: Bearer token env var for server
-# api_key_file = "~/.config/strata-tui/palatka.key"  # optional: file holding Bearer token
+# api_key_file = "~/.config/strata-tui/node.key"  # optional: file holding Bearer token
 # gpu_agent_token_env = "GPU_TOKEN"     # optional: Bearer token env var for gpu-agent
 
 [[servers]]

@@ -5,8 +5,8 @@ Wants=network.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/acero/src/strata-tui
-ExecStart=/home/acero/src/strata-tui/.venv/bin/strata-tui --gpu-agent --agent-host 0.0.0.0 --agent-port 8089
+WorkingDirectory=%h/src/strata-tui
+ExecStart=%h/src/strata-tui/.venv/bin/strata-tui --gpu-agent --agent-host 0.0.0.0 --agent-port 8089
 Restart=on-failure
 RestartSec=3
 StandardOutput=journal

@@ -293,9 +293,9 @@ async def test_dashboard_app_renders_and_interacts() -> None:
 
 def test_parse_server_spec_and_toml(tmp_path: Path) -> None:
     s1 = parse_server_spec(
-        "alpaca=http://100.64.0.10:8081,gpu=http://100.64.0.10:8089,key=MY_KEY"
+        "strix-01=http://100.64.0.10:8081,gpu=http://100.64.0.10:8089,key=MY_KEY"
     )
-    assert s1.name == "alpaca"
+    assert s1.name == "strix-01"
     assert s1.url == "http://100.64.0.10:8081"
     assert s1.gpu_agent == "http://100.64.0.10:8089"
     assert s1.api_key_env == "MY_KEY"
@@ -311,19 +311,19 @@ def test_parse_server_spec_and_toml(tmp_path: Path) -> None:
 interval = 2.0
 
 [[servers]]
-name = "alpaca"
+name = "strix-01"
 url = "http://100.64.0.10:8081/"
 gpu_agent = "http://100.64.0.10:8089/"
 
 [[servers]]
-name = "pelican"
+name = "rtx-box"
 url = "http://100.64.0.11:8081"
 """,
         encoding="utf-8",
     )
     cfg = load_toml_config(cfg_path)
     assert cfg.interval == 2.0
-    assert [s.name for s in cfg.servers] == ["alpaca", "pelican"]
+    assert [s.name for s in cfg.servers] == ["strix-01", "rtx-box"]
     assert cfg.servers[0].gpu_agent == "http://100.64.0.10:8089"
 
 
@@ -393,18 +393,18 @@ async def test_gpu_agent_http_and_auth(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_multi_server_fleet_navigation() -> None:
     servers = [
-        ServerConfig(name="alpaca", url="http://100.64.0.10:8081", gpu_agent="http://100.64.0.10:8089"),
-        ServerConfig(name="pelican", url="http://100.64.0.11:8081"),
+        ServerConfig(name="strix-01", url="http://100.64.0.10:8081", gpu_agent="http://100.64.0.10:8089"),
+        ServerConfig(name="rtx-box", url="http://100.64.0.11:8081"),
     ]
     app = StrataDashboardApp(servers=servers, interval=60.0)
 
     s1 = _sample_snapshot()
-    s1.server_name = "alpaca"
+    s1.server_name = "strix-01"
     s1.gpu_source = "gpu-agent"
 
     s2 = StrataSnapshot(
         url="http://100.64.0.11:8081",
-        server_name="pelican",
+        server_name="rtx-box",
         connected=False,
         error="Connection refused",
         sampled_at=s1.sampled_at,
@@ -422,20 +422,20 @@ async def test_multi_server_fleet_navigation() -> None:
         assert not app.query_one("#fleet-view").has_class("hidden")
         assert app.query_one("#main-scroll").has_class("hidden")
 
-        # Enter on row 0 drills into alpaca
+        # Enter on row 0 drills into strix-01
         await pilot.press("enter")
         await pilot.pause(0.05)
         assert app._selected == 0
         assert app.query_one("#fleet-view").has_class("hidden")
         assert not app.query_one("#main-scroll").has_class("hidden")
 
-        # '2' jumps to pelican, ']' wraps back to fleet
+        # '2' jumps to rtx-box, ']' wraps back to fleet
         await pilot.press("2")
         assert app._selected == 1
         await pilot.press("]")
         assert app._selected is None
 
-        # '1' jumps to alpaca, '0' returns to fleet
+        # '1' jumps to strix-01, '0' returns to fleet
         await pilot.press("1")
         assert app._selected == 0
         await pilot.press("0")
@@ -537,14 +537,15 @@ async def test_demo_mode_runs_without_network() -> None:
         await pilot.pause(0.15)
         assert app._demo is True
         assert app._selected is None
-        assert len(app._snapshots) == 3
+        assert len(app._snapshots) == 4
         assert [s.server_name for s in app._snapshots] == [
             "strix-01",
             "strix-02",
+            "llama-box",
             "rtx-workstation",
         ]
 
-        # Navigate into node 1 and verify live simulated state
+        # Navigate into node 1 and cycle through Strata + llama.cpp + NVIDIA nodes
         await pilot.press("enter")
         await pilot.pause(0.05)
         assert app._selected == 0
@@ -554,6 +555,10 @@ async def test_demo_mode_runs_without_network() -> None:
         await pilot.press("tab")
         await pilot.pause(0.05)
         assert app._selected == 2
+        assert app._snapshots[2].backend == "llamacpp"
+        await pilot.press("tab")
+        await pilot.pause(0.05)
+        assert app._selected == 3
 
 
 def test_host_metrics_reader_proc_mock(tmp_path: Path) -> None:
@@ -722,8 +727,8 @@ async def test_llamacpp_and_vllm_render_in_dashboard() -> None:
     from rich.console import Console
 
     llama_snap = StrataSnapshot(
-        url="http://100.69.69.31:8081",
-        server_name="llama",
+        url="http://100.64.0.21:8081",
+        server_name="llama-box",
         backend="llamacpp",
         capabilities={"slots", "prompt_cache"},
         gpu_source="sysfs",
@@ -742,13 +747,13 @@ async def test_llamacpp_and_vllm_render_in_dashboard() -> None:
         live={"state": "generating", "phase": "generating", "tok_s": 62.5, "queued": 0},
         slots=[],
         hardware={"cpu": 12.0, "ram_used": 40 * 1024**3, "ram_total": 128 * 1024**3},
-        hardware_static={"gpu_name": "AMD Radeon 8060S", "cpu_name": "Ryzen AI MAX+ 395", "cores": 16, "threads": 32},
+        hardware_static={"gpu_name": "AMD Radeon 8060S", "cpu_name": "AMD Ryzen AI MAX+ 395", "cores": 16, "threads": 32},
         totals={"requests": 3, "prompt_tokens": 12000, "reused": 4000, "output_tokens": 1800},
         conversation_cache={"enabled": True, "slots": 4, "parked": 1, "prompt_tokens": 12000, "reused_tokens": 4000},
     )
 
     vllm_snap = StrataSnapshot(
-        url="http://100.69.69.50:8000",
+        url="http://100.64.0.22:8000",
         server_name="vllm-box",
         backend="vllm",
         capabilities={"prometheus_metrics", "kv_cache_pct"},
@@ -762,7 +767,7 @@ async def test_llamacpp_and_vllm_render_in_dashboard() -> None:
     )
 
     servers = [
-        ServerConfig(name="llama", url=llama_snap.url, backend="llamacpp"),
+        ServerConfig(name="llama-box", url=llama_snap.url, backend="llamacpp"),
         ServerConfig(name="vllm-box", url=vllm_snap.url, backend="vllm"),
     ]
     app = StrataDashboardApp(servers=servers, interval=60.0)
@@ -793,16 +798,16 @@ async def test_llamacpp_and_vllm_render_in_dashboard() -> None:
 
 
 def test_api_key_file_and_intel_gpu(tmp_path: Path) -> None:
-    key_file = tmp_path / "palatka.key"
+    key_file = tmp_path / "node.key"
     key_file.write_text("  secret-bearer-token \n", encoding="utf-8")
     cfg = ServerConfig(
-        name="palatka",
-        url="http://100.69.69.3:8081",
+        name="gpu-node",
+        url="http://100.64.0.23:8081",
         api_key_file=str(key_file),
     )
     assert cfg.resolve_api_key() == "secret-bearer-token"
 
-    spec = parse_server_spec("palatka=http://100.69.69.3:8081,key_file=/tmp/k")
+    spec = parse_server_spec("gpu-node=http://100.64.0.23:8081,key_file=/tmp/k")
     assert spec.api_key_file == "/tmp/k"
 
     drm = tmp_path / "drm"
@@ -822,8 +827,8 @@ def test_api_key_file_and_intel_gpu(tmp_path: Path) -> None:
 
 
 def test_merge_host_hardware_populates_discrete_nvidia_vram() -> None:
-    poller = StrataPoller(url="http://100.69.69.3:8081", name="palatka", enable_sysfs=False)
-    snap = StrataSnapshot(url="http://100.69.69.3:8081", server_name="palatka", backend="llamacpp")
+    poller = StrataPoller(url="http://100.64.0.23:8081", name="gpu-node", enable_sysfs=False)
+    snap = StrataSnapshot(url="http://100.64.0.23:8081", server_name="gpu-node", backend="llamacpp")
     nv = SysfsGpuInfo(
         card="nvidia0",
         gpu_name="NVIDIA GeForce GTX 1660 SUPER",
