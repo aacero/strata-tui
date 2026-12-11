@@ -810,10 +810,15 @@ def test_api_key_file_and_intel_gpu(tmp_path: Path) -> None:
     (card / "device").mkdir(parents=True)
     (card / "device" / "vendor").write_text("0x8086\n")
     (card / "gt_cur_freq_mhz").write_text("1150\n")
-    intel = read_intel_gpu(drm_root=drm)
+    hwmon = tmp_path / "hwmon" / "hwmon5"
+    hwmon.mkdir(parents=True)
+    (hwmon / "name").write_text("coretemp\n")
+    (hwmon / "temp1_input").write_text("41500\n")
+    intel = read_intel_gpu(drm_root=drm, hwmon_root=tmp_path / "hwmon")
     assert intel is not None
     assert intel.card == "card1"
     assert intel.sclk_mhz == pytest.approx(1150.0)
+    assert intel.temp_c == pytest.approx(41.5)
 
 
 def test_merge_host_hardware_populates_discrete_nvidia_vram() -> None:

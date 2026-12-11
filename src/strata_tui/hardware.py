@@ -153,8 +153,11 @@ def read_sysfs_gpu(drm_root: Path = Path("/sys/class/drm")) -> SysfsGpuInfo | No
     return info
 
 
-def read_intel_gpu(drm_root: Path = Path("/sys/class/drm")) -> SysfsGpuInfo | None:
-    """Read Intel i915/Xe iGPU frequency from Linux DRM sysfs if present."""
+def read_intel_gpu(
+    drm_root: Path = Path("/sys/class/drm"),
+    hwmon_root: Path = Path("/sys/class/hwmon"),
+) -> SysfsGpuInfo | None:
+    """Read Intel i915/Xe iGPU frequency and package thermal sensor if present."""
     if not drm_root.is_dir():
         return None
     try:
@@ -170,10 +173,22 @@ def read_intel_gpu(drm_root: Path = Path("/sys/class/drm")) -> SysfsGpuInfo | No
         if vendor == "0x8086" or freq_mhz is not None:
             if vendor not in (None, "0x8086"):
                 continue
+            temp_c: float | None = None
+            if hwmon_root.is_dir():
+                try:
+                    for hm in sorted(hwmon_root.iterdir()):
+                        if _read_text(hm / "name") == "coretemp":
+                            mc = _read_int(hm / "temp1_input")
+                            if mc is not None:
+                                temp_c = mc / 1000.0
+                                break
+                except OSError:
+                    pass
             return SysfsGpuInfo(
                 card=name,
                 gpu_name="Intel Iris Xe / iGPU",
                 sclk_mhz=float(freq_mhz) if freq_mhz is not None else None,
+                temp_c=temp_c,
             )
     return None
 
