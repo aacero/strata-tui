@@ -1,9 +1,23 @@
-"""Typed data structures and formatting helpers for Strata monitoring."""
+"""Typed data structures and formatting helpers for STRATA-TUI monitoring."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from typing import Any
+
+APP_ACRONYM = "Server Telemetry, Runtime & AI Throughput Analyzer"
+
+BACKEND_LABELS: dict[str, str] = {
+    "strata": "STRATA",
+    "llamacpp": "llama.cpp",
+    "vllm": "vLLM",
+    "ollama": "Ollama",
+}
+
+
+def fmt_backend_label(backend: str) -> str:
+    """Return a display label for an inference backend key."""
+    return BACKEND_LABELS.get(backend, backend)
 
 
 @dataclass

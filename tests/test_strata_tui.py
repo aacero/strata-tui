@@ -557,6 +557,8 @@ async def test_discrete_gpu_vram_bar_and_mixed_fleet() -> None:
 async def test_demo_mode_runs_without_network() -> None:
     app = StrataDashboardApp(demo=True, interval=0.5)
     async with app.run_test(size=(148, 38)) as pilot:
+        from rich.console import Console
+
         await pilot.pause(0.15)
         assert app._demo is True
         assert app._selected is None
@@ -568,10 +570,26 @@ async def test_demo_mode_runs_without_network() -> None:
             "rtx-workstation",
         ]
 
+        console = Console(width=148, height=38, record=True)
+        console.print(app.screen._compositor)
+        fleet_text = console.export_text()
+        assert "STRATA-TUI FLEET" in fleet_text
+        assert "Inference Servers (Enter to inspect)" in fleet_text
+        assert "STRATA FLEET" not in fleet_text
+        assert "Strata Servers" not in fleet_text
+
         # Navigate into node 1 and cycle through Strata + llama.cpp + NVIDIA nodes
         await pilot.press("enter")
         await pilot.pause(0.05)
         assert app._selected == 0
+
+        console = Console(width=148, height=38, record=True)
+        console.print(app.screen._compositor)
+        node_text = console.export_text()
+        assert "STRATA-TUI" in node_text
+        assert "[STRATA]" in node_text
+        assert "STRATA MONITOR" not in node_text
+
         await pilot.press("tab")
         await pilot.pause(0.05)
         assert app._selected == 1
@@ -579,6 +597,13 @@ async def test_demo_mode_runs_without_network() -> None:
         await pilot.pause(0.05)
         assert app._selected == 2
         assert app._snapshots[2].backend == "llamacpp"
+
+        console = Console(width=148, height=38, record=True)
+        console.print(app.screen._compositor)
+        llama_text = console.export_text()
+        assert "STRATA-TUI" in llama_text
+        assert "[llama.cpp]" in llama_text
+
         await pilot.press("tab")
         await pilot.pause(0.05)
         assert app._selected == 3

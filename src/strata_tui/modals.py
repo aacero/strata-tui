@@ -12,6 +12,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Static
 
 from strata_tui.models import (
+    APP_ACRONYM,
     ActiveRequest,
     ActivityEvent,
     CompletedRequest,
@@ -172,7 +173,9 @@ class HelpModal(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         out = Text()
-        out.append("Strata TUI Dashboard — Keyboard Shortcuts\n\n", style="bold #58a6ff")
+        out.append("STRATA-TUI", style="bold #39c5cf")
+        out.append(f" — {APP_ACRONYM}\n", style="#8b949e")
+        out.append("Keyboard Shortcuts\n\n", style="bold #58a6ff")
         shortcuts = [
             ("q / Ctrl+C", "Quit dashboard"),
             ("0 / f", "Fleet Overview (when monitoring 2+ servers)"),

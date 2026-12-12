@@ -1,5 +1,7 @@
 # strata-tui
 
+> **S**erver **T**elemetry, **R**untime & **A**I **T**hroughput **A**nalyzer
+
 [![CI](https://github.com/aacero/strata-tui/actions/workflows/ci.yml/badge.svg)](https://github.com/aacero/strata-tui/actions/workflows/ci.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
@@ -46,19 +48,20 @@ uvx --from git+https://github.com/aacero/strata-tui.git strata-tui --demo
 
 ---
 
-## Why `strata-tui` vs. Built-in `strata monitor`?
+## Why `strata-tui`?
 
-Strata ships a great built-in single-node monitor (`strata monitor`). `strata-tui` is designed for operators who want a dense, `btop`-style single-screen view and multi-box homelab visibility:
+`strata-tui` gives operators a dense, `btop`-style single-screen view and multi-box homelab visibility across heterogeneous inference engines (for example, adding fleet aggregation, host/GPU telemetry, and `btop`-style sparklines beyond built-in single-node tools like `strata monitor`):
 
-| Capability | Built-in `strata monitor` | `strata-tui` |
+| Capability | Built-in Engine Tools (e.g. `strata monitor`) | `strata-tui` |
 | --- | --- | --- |
-| Multi-server Fleet Overview + concurrent polling | Single server at a time | **Yes** (`0` Fleet + `1`–`9` drilldown) |
-| Remote `http://` over Tailscale / private LAN | Requires verified HTTPS | **Yes** (`http://` or `https://` + optional Bearer key) |
-| Single-screen layout with sparklines | Split across 6 tabs | **Yes** (seeded from Strata's 60-sample `/metrics` history) |
-| Live thinking/answering tail & thinking budget bar | — | **Yes** (toggleable with `t`) |
-| `dflash2` draft acceptance & Conv KV cache churn | Partial | **Yes** (live & session totals, reuse %, parks/evictions) |
+| Multi-server Fleet Overview + concurrent polling | Single server at a time | **Yes** (`0` Fleet + `1`–`9` drilldown across mixed engines) |
+| Heterogeneous backends (`Strata`, `llama.cpp`, `vLLM`, `Ollama`) | Single engine only | **Yes** (auto-detected per server) |
+| Remote `http://` over Tailscale / private LAN | Often requires verified HTTPS | **Yes** (`http://` or `https://` + optional Bearer key) |
+| Single-screen layout with sparklines | Split across tabs / raw metrics | **Yes** (live history + seeded from `/metrics` where available) |
+| Live thinking/answering tail & slot table | Engine-specific | **Yes** (live tail for Strata, active `/slots` table for `llama.cpp`) |
+| `dflash2` draft acceptance & KV/prompt cache reuse | Partial | **Yes** (live & session totals, reuse %, parks/evictions) |
 | AMD Strix Halo real GTT pool & SCLK | Shows 512 MiB–1 GiB UMA carveout | **Yes** (local sysfs or optional zero-dep `--gpu-agent`) |
-| Discrete GPU VRAM (NVIDIA / AMD) | Yes | **Yes** (auto-detected from Strata `/metrics`, no agent needed) |
+| Discrete GPU VRAM (NVIDIA / AMD) & Intel iGPU | Engine-dependent | **Yes** (engine `/metrics`, `nvidia-smi`, or sysfs via `--gpu-agent`) |
 
 ---
 
@@ -118,16 +121,16 @@ name = "strix-01"
 url = "http://100.64.0.10:8081"
 # backend = "auto"                          # auto | strata | llamacpp | vllm | ollama
 gpu_agent = "http://100.64.0.10:8089"       # optional: remote GPU/GTT + host CPU/RAM/disk
-# api_key_env = "STRATA_API_KEY"            # optional: Bearer token env var
+# api_key_env = "INFERENCE_API_KEY"         # optional: Bearer token env var
 # api_key_file = "~/.config/strata-tui/node.key"  # or read token from file
 
 [[servers]]
 name = "rtx-box"
-url = "http://100.64.0.12:8081"             # discrete GPU: VRAM read directly from Strata /metrics or nvidia-smi
+url = "http://100.64.0.12:8081"             # discrete GPU: VRAM read directly from engine /metrics or nvidia-smi
 ```
 *(Static model/backend metadata such as `/props`, `/v1/models`, and `/api/tags` is cached for 60s to minimize polling traffic on metered links and automatically refreshed when a server reconnects.)*
 
-### Demo mode (no Strata server needed)
+### Demo mode (no inference server needed)
 Explore the full interactive Fleet & Node views with simulated data — also safe for recording screencasts or `asciinema` demos without exposing real hostnames or IPs:
 ```bash
 strata-tui --demo
@@ -168,7 +171,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now strata-gpu-agent.service
 ```
 
-*(Discrete NVIDIA/AMD GPUs and Apple Silicon do **not** need `--gpu-agent` — `strata-tui` automatically renders a VRAM bar from Strata's `/metrics` when `gpu_mem_total > 2 GiB`.)*
+*(Discrete NVIDIA/AMD GPUs and Apple Silicon do **not** need `--gpu-agent` when the engine exposes GPU metrics — `strata-tui` automatically renders a VRAM bar whenever `gpu_mem_total > 2 GiB`.)*
 
 ---
 
@@ -187,6 +190,12 @@ systemctl --user enable --now strata-gpu-agent.service
 | `+` / `-` | Faster / slower polling interval (`0.5s` – `30s`) |
 | `?` | Help modal |
 | `q` / `Ctrl+C` | Quit |
+
+---
+
+## What's in a Name?
+
+`strata-tui` started out as a `btop`-style alternative to the built-in monitor for the [Strata](https://github.com/Niko1221/Strata) inference engine. As the tool grew to auto-detect `llama.cpp`, `vLLM`/`SGLang`, and `Ollama`, aggregate multi-node fleets, and collect host/GPU telemetry across AMD Strix Halo, NVIDIA, Intel, and Apple Silicon, the original name no longer reflected everything it monitored. Rather than break existing installs, CLI habits, and repo links with a rename, we kept `strata-tui` and gave **STRATA** a fitting backronym: **S**erver **T**elemetry, **R**untime & **A**I **T**hroughput **A**nalyzer.
 
 ---
 

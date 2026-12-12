@@ -1,4 +1,4 @@
-"""Custom Textual dashboard widgets for Strata monitoring."""
+"""Custom Textual dashboard widgets for STRATA-TUI."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from textual.widgets import Sparkline, Static
 
 from strata_tui.models import (
     StrataSnapshot,
+    fmt_backend_label,
     fmt_bytes_gib,
     fmt_compact_int,
     fmt_duration,
@@ -35,14 +36,6 @@ def _temp_color(temp_c: float | None) -> str:
     return "#3fb950"
 
 
-_BACKEND_BADGES = {
-    "strata": "STRATA",
-    "llamacpp": "llama.cpp",
-    "vllm": "vLLM",
-    "ollama": "Ollama",
-}
-
-
 class TopBar(Static):
     """Top status strip showing connection, backend, model, engine config, and uptime."""
 
@@ -55,11 +48,10 @@ class TopBar(Static):
         demo: bool = False,
     ) -> None:
         line1 = Text()
-        line1.append("◆ STRATA MONITOR  ", style="bold #39c5cf")
-        if snap.backend != "strata":
-            badge = _BACKEND_BADGES.get(snap.backend, snap.backend)
-            line1.append(f" [{badge}] ", style="bold #0d1117 on #58a6ff")
-            line1.append(" ", style="")
+        line1.append("◆ STRATA-TUI  ", style="bold #39c5cf")
+        badge = fmt_backend_label(snap.backend)
+        line1.append(f" [{badge}] ", style="bold #0d1117 on #58a6ff")
+        line1.append(" ", style="")
 
         if paused:
             line1.append(" ⏸ PAUSED ", style="bold #0d1117 on #d29922")
@@ -80,19 +72,25 @@ class TopBar(Static):
             uptime = snap.v1_status.get("uptime_s")
             reqs = snap.totals.get("requests")
             out_tok = snap.totals.get("output_tokens")
-            line1.append("  │  ", style="#30363d")
+            meta_bits: list[str] = []
             if uptime is not None:
-                line1.append(f"up {fmt_duration(uptime)}", style="#c9d1d9")
-            else:
-                line1.append(f"{snap.backend}", style="#c9d1d9")
+                meta_bits.append(f"up {fmt_duration(uptime)}")
             if reqs is not None and (snap.backend == "strata" or int(reqs) > 0):
-                line1.append(f"  ·  {reqs:,} reqs", style="#c9d1d9")
+                meta_bits.append(f"{reqs:,} reqs")
             if out_tok is not None and (snap.backend == "strata" or int(out_tok) > 0):
-                line1.append(f"  ·  {fmt_compact_int(out_tok)} out tok", style="#c9d1d9")
-            line1.append(
-                f"  ·  poll {interval:.1f}s ({snap.poll_latency_ms:.0f}ms)",
-                style="#8b949e",
-            )
+                meta_bits.append(f"{fmt_compact_int(out_tok)} out tok")
+            line1.append("  │  ", style="#30363d")
+            if meta_bits:
+                line1.append("  ·  ".join(meta_bits), style="#c9d1d9")
+                line1.append(
+                    f"  ·  poll {interval:.1f}s ({snap.poll_latency_ms:.0f}ms)",
+                    style="#8b949e",
+                )
+            else:
+                line1.append(
+                    f"poll {interval:.1f}s ({snap.poll_latency_ms:.0f}ms)",
+                    style="#8b949e",
+                )
         elif snap.error:
             line1.append(f"  │  {snap.error[:70]}", style="#f85149")
 
@@ -145,7 +143,7 @@ class TopBar(Static):
         total_out = sum(int(s.totals.get("output_tokens") or 0) for s in online)
 
         line1 = Text()
-        line1.append("◆ STRATA FLEET  ", style="bold #39c5cf")
+        line1.append("◆ STRATA-TUI FLEET  ", style="bold #39c5cf")
         if paused:
             line1.append(" ⏸ PAUSED ", style="bold #0d1117 on #d29922")
         elif demo:
@@ -215,7 +213,7 @@ class ServerTabBar(Static):
             else:
                 out.append(label, style="#c9d1d9 on #21262d")
 
-        out.append("   (0 fleet · 1-9 node · ←/→ < > [ ] Tab)", style="#6e7681")
+        out.append("  (0 fleet · 1-9 node · ←/→ Tab)", style="#6e7681")
         self.update(out)
 
 
@@ -227,7 +225,7 @@ class LiveInferencePanel(Static):
 
     def update_snapshot(self, snap: StrataSnapshot) -> None:
         if not snap.connected:
-            t = Text("Waiting for Strata server...\n", style="bold #f85149")
+            t = Text("Waiting for inference server...\n", style="bold #f85149")
             if snap.error:
                 t.append(snap.error, style="#8b949e")
             self.update(t)
@@ -427,7 +425,7 @@ class OutputTailPanel(Static):
             if busy:
                 self.update(Text("Prefilling prompt / waiting for first token...", style="italic #8b949e"))
             else:
-                self.update(Text("No active generation. Tail will appear here when Strata is busy.", style="italic #6e7681"))
+                self.update(Text("No active generation. Tail will appear here when server is busy.", style="italic #6e7681"))
             return
 
         # Clean leading partial-word artifact slightly only by stripping leading newlines
@@ -635,7 +633,7 @@ class HardwarePanel(Static):
         else:
             out.append("GPU Mem ", style="#8b949e")
             if vfree is not None:
-                out.append(f"Strata free: {fmt_mib_auto(vfree)}", style="bold #39c5cf")
+                out.append(f"Engine free: {fmt_mib_auto(vfree)}", style="bold #39c5cf")
                 out.append(" (add gpu-agent for APU GTT)\n", style="#6e7681")
             else:
                 out.append("—", style="#6e7681")
@@ -658,11 +656,11 @@ class HardwarePanel(Static):
         else:
             out.append("—\n", style="#6e7681")
 
-        # Secondary memory line: Carveout + Strata Free (for APU) or Strata Free (for discrete)
+        # Secondary memory line: Carveout + Engine Free (for APU) or Engine VRAM free (for discrete)
         if is_discrete_vram:
             out.append("Free    ", style="#8b949e")
             if vfree is not None:
-                out.append(f"Strata VRAM free {fmt_mib_auto(vfree)}", style="bold #39c5cf")
+                out.append(f"Engine VRAM free {fmt_mib_auto(vfree)}", style="bold #39c5cf")
             else:
                 out.append("—", style="#6e7681")
         else:
@@ -675,7 +673,7 @@ class HardwarePanel(Static):
             else:
                 out.append(" —", style="#6e7681")
             if vfree is not None:
-                out.append("   Strata Free ", style="#8b949e")
+                out.append("   Engine Free ", style="#8b949e")
                 out.append(f"{fmt_mib_auto(vfree)}", style="bold #39c5cf")
         out.append("\n\n")
 
@@ -717,7 +715,7 @@ class SpeculationCard(Static):
             self.border_title = "Engine & Capabilities"
             out = Text()
             out.append("Backend ", style="#8b949e")
-            out.append(_BACKEND_BADGES.get(snap.backend, snap.backend), style="bold #58a6ff")
+            out.append(fmt_backend_label(snap.backend), style="bold #58a6ff")
             if eng.get("version"):
                 out.append(f"  ({eng['version']})", style="#8b949e")
             out.append("\n\n")
@@ -1023,7 +1021,7 @@ class ExpertTotalsCard(Static):
 
 
 class FleetThroughputCard(Static):
-    """Aggregate live throughput and queue load across all Strata servers."""
+    """Aggregate live throughput and queue load across all fleet servers."""
 
     def on_mount(self) -> None:
         self.border_title = "Fleet Throughput"

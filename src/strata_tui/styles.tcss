@@ -1,4 +1,4 @@
-/* Strata TUI Dashboard Stylesheet */
+/* STRATA-TUI Dashboard Stylesheet */
 
 Screen {
     background: #0d1117;
@@ -216,7 +216,7 @@ Sparkline.spark-mem > .sparkline--max-color {
     color: #d29922;
 }
 
-/* Row 3: Strata Internals (3 columns) */
+/* Row 3: Engine Internals (3 columns) */
 #row-internals {
     height: 7;
 }

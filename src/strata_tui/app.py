@@ -1,4 +1,4 @@
-"""Main Textual application for single-node and multi-server Strata monitoring."""
+"""Main Textual application for single-node and multi-server inference fleet monitoring."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from strata_tui.models import (
     CompletedRequest,
     StrataSnapshot,
     fmt_age,
+    fmt_backend_label,
     fmt_duration,
     fmt_mib_auto,
 )
@@ -43,9 +44,9 @@ POLL_INTERVALS = [0.5, 1.0, 2.0, 5.0, 10.0, 30.0]
 
 
 class StrataDashboardApp(App[None]):
-    """Real-time TUI dashboard for monitoring one or many Strata servers."""
+    """Real-time TUI dashboard for monitoring one or many inference servers."""
 
-    TITLE = "Strata Monitor"
+    TITLE = "strata-tui"
     CSS_PATH = Path(__file__).parent / "styles.tcss"
 
     BINDINGS = [
@@ -167,11 +168,12 @@ class StrataDashboardApp(App[None]):
             tabs.add_class("hidden")
 
         fleet_box = self.query_one("#fleet-table-container", Vertical)
-        fleet_box.border_title = "Strata Servers (Enter to inspect)"
+        fleet_box.border_title = "Inference Servers (Enter to inspect)"
         fleet_table = self.query_one("#fleet-table", DataTable)
         fleet_table.add_columns(
             "#",
             "Server",
+            "Engine",
             "Status",
             "Model",
             "Phase",
@@ -182,8 +184,8 @@ class StrataDashboardApp(App[None]):
             "Power",
             "GPU Mem",
             "RAM",
-            "Draft%",
-            "Reuse%",
+            "Draft",
+            "Reuse",
             "Reqs",
             "Src",
         )
@@ -281,6 +283,7 @@ class StrataDashboardApp(App[None]):
                 table.add_row(
                     str(idx + 1),
                     Text(snap.server_name, style="bold #e6edf3"),
+                    Text(fmt_backend_label(snap.backend), style="#8b949e"),
                     Text("✕ OFFLINE", style="bold #f85149"),
                     Text((snap.error or "unreachable")[:26], style="#f85149"),
                     "—",
@@ -311,8 +314,8 @@ class StrataDashboardApp(App[None]):
                 else Text("● READY", style="#39c5cf")
             )
             model = str(snap.engine.get("model") or snap.v1_status.get("model") or "—")
-            if len(model) > 24:
-                model = model[:21] + "…"
+            if len(model) > 13:
+                model = model[:12] + "…"
 
             phase_txt = (
                 Text(phase or state, style="bold #d29922" if phase == "thinking" else "#3fb950")
@@ -382,6 +385,7 @@ class StrataDashboardApp(App[None]):
             table.add_row(
                 str(idx + 1),
                 Text(snap.server_name, style="bold #58a6ff"),
+                Text(fmt_backend_label(snap.backend), style="#8b949e"),
                 status_txt,
                 model,
                 phase_txt,

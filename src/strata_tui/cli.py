@@ -25,7 +25,9 @@ from strata_tui.config import (
 )
 from strata_tui.demo import DemoFleetPoller
 from strata_tui.models import (
+    APP_ACRONYM,
     StrataSnapshot,
+    fmt_backend_label,
     fmt_bytes_gib,
     fmt_compact_int,
     fmt_duration,
@@ -36,7 +38,7 @@ from strata_tui.models import (
 def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="strata-tui",
-        description="Real-time TUI dashboard for monitoring Strata, llama.cpp, vLLM, and Ollama inference servers.",
+        description=f"STRATA-TUI ({APP_ACRONYM}) — real-time TUI for Strata, llama.cpp, vLLM/SGLang, and Ollama.",
     )
     p.add_argument(
         "-s",
@@ -90,7 +92,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--demo",
         action="store_true",
-        help="Run with simulated 3-node fleet data (no Strata server required; safe for recordings)",
+        help="Run with simulated 4-node fleet data (no inference server required; safe for recordings)",
     )
 
     agent_grp = p.add_argument_group("gpu-agent mode (tiny read-only remote sysfs exporter)")
@@ -231,7 +233,10 @@ def _print_single_once(snap: StrataSnapshot) -> int:
             extras.append(f"{float(hw['gpu_power']):.1f}W")
         tbl.add_row("GPU / VRAM", vram_str + (" · " + " · ".join(extras) if extras else ""))
     elif snap.engine.get("vram_free_mib") is not None:
-        tbl.add_row("GPU Mem Free", f"{fmt_mib_auto(snap.engine.get('vram_free_mib'))} (via strata api)")
+        tbl.add_row(
+            "GPU Mem Free",
+            f"{fmt_mib_auto(snap.engine.get('vram_free_mib'))} (via {fmt_backend_label(snap.backend)} api)",
+        )
     if hw.get("ram_used") and hw.get("ram_total"):
         rpct = (float(hw["ram_used"]) / float(hw["ram_total"])) * 100.0
         cpu_str = f" · CPU {float(hw['cpu']):.1f}%" if hw.get("cpu") is not None else ""
@@ -279,7 +284,7 @@ def _print_single_once(snap: StrataSnapshot) -> int:
     console.print(
         Panel(
             tbl,
-            title=f"[bold cyan]STRATA MONITOR[/] · {snap.server_name} ({snap.url})",
+            title=f"[bold cyan]STRATA-TUI[/] · [{fmt_backend_label(snap.backend)}] · {snap.server_name} ({snap.url})",
             border_style="cyan",
         )
     )
@@ -288,7 +293,7 @@ def _print_single_once(snap: StrataSnapshot) -> int:
 
 def _print_fleet_once(snapshots: list[StrataSnapshot]) -> int:
     console = Console()
-    tbl = Table(title="[bold cyan]STRATA FLEET SNAPSHOT[/]", border_style="cyan")
+    tbl = Table(title="[bold cyan]STRATA-TUI FLEET SNAPSHOT[/]", border_style="cyan")
     tbl.add_column("Server", style="bold")
     tbl.add_column("Engine", style="dim")
     tbl.add_column("Status")
