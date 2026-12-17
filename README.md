@@ -1,12 +1,20 @@
-# strata-tui
+<div align="center">
+  <a href="https://aacero.github.io/blog/">
+    <img src="docs/media/la-owl.png" alt="The Lapsed Academic's Workbench" width="200">
+  </a>
 
-> **S**erver **T**elemetry, **R**untime & **A**I **T**hroughput **A**nalyzer
+  <h1>strata-tui</h1>
 
-[![CI](https://github.com/aacero/strata-tui/actions/workflows/ci.yml/badge.svg)](https://github.com/aacero/strata-tui/actions/workflows/ci.yml)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/license-MIT-3fb950)](LICENSE)
-[![asciinema demo](https://img.shields.io/badge/asciinema-demo-39c5cf?logo=asciinema&logoColor=white)](https://asciinema.org/a/xO8bX8Hr1ukryeEV)
-[![Blog](https://img.shields.io/badge/Blog-The%20Lapsed%20Academic's%20Workbench-58a6ff)](https://aacero.github.io/blog/)
+  <p><strong>S</strong>erver <strong>T</strong>elemetry, <strong>R</strong>untime &amp; <strong>A</strong>I <strong>T</strong>hroughput <strong>A</strong>nalyzer</p>
+
+  <p>
+    <a href="https://github.com/aacero/strata-tui/actions/workflows/ci.yml"><img src="https://github.com/aacero/strata-tui/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+    <a href="https://www.python.org/"><img src="https://img.shields.io/badge/python-3.11+-3776AB?logo=python&logoColor=white" alt="Python 3.11+"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3fb950" alt="License: MIT"></a>
+    <a href="https://asciinema.org/a/xO8bX8Hr1ukryeEV"><img src="https://img.shields.io/badge/asciinema-demo-39c5cf?logo=asciinema&logoColor=white" alt="asciinema demo"></a>
+    <a href="https://aacero.github.io/blog/"><img src="https://img.shields.io/badge/Blog-The%20Lapsed%20Academic's%20Workbench-58a6ff" alt="Blog"></a>
+  </p>
+</div>
 
 Real-time terminal dashboard for monitoring one or many inference servers over HTTP — supporting [**Strata**](https://github.com/Niko1221/Strata), **`llama-server` (`llama.cpp`)**, **`vLLM` / `SGLang`**, and **`Ollama`** with automatic backend detection, a multi-server **Fleet Overview**, engine-aware internals (live thinking/answering tail, active `/slots`, KV/prompt cache reuse, `dflash2`/speculative decoding, seeded sparklines), and cross-platform **AMD Strix Halo / AMDGPU** GTT, **NVIDIA**, and host CPU/RAM/disk telemetry.
 
@@ -210,4 +218,4 @@ uv run pytest -v
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) — built at [The Lapsed Academic's Workbench](https://aacero.github.io/blog/).
