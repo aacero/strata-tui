@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -135,6 +136,12 @@ class CompletedRequest:
     file_mb: float | None = None
     drafts_offered: int = 0
     drafts_accepted: int = 0
+
+    @property
+    def started_at(self) -> float | None:
+        if self.time > 0:
+            return max(0.0, self.time - max(0.0, self.duration_s))
+        return None
 
     @property
     def reuse_pct(self) -> float | None:
@@ -293,6 +300,13 @@ def fmt_compact_int(n: int | float | None) -> str:
     if abs(v) >= 10_000:
         return f"{v / 1_000:.1f}K"
     return f"{int(round(v)):,}"
+
+
+def fmt_clock(ts: float | None) -> str:
+    """Format a Unix epoch timestamp as local HH:MM:SS (or '—' if unset)."""
+    if ts is None or ts <= 0:
+        return "—"
+    return dt.datetime.fromtimestamp(ts).strftime("%H:%M:%S")
 
 
 def fmt_duration(seconds: float | int | None) -> str:

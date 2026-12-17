@@ -497,6 +497,7 @@ class DemoFleetPoller:
 
         full_text2 = "".join(_STRIX2_CHUNKS)
         tail2 = full_text2[: min(len(full_text2), 85 + (t % 12) * 20)]
+        elapsed2 = 8.0 + (t % 20)
 
         s2 = StrataSnapshot(
             url="http://100.64.0.11:8081",
@@ -514,7 +515,7 @@ class DemoFleetPoller:
                 "reused": 5400,
                 "generated": 640 + (t % 20) * 82,
                 "max_tokens": 32768,
-                "elapsed_s": 8.0 + (t % 20),
+                "elapsed_s": elapsed2,
                 "tok_s": tok2,
                 "tok_s_mean": 79.5,
                 "prefill_tok_s_mean": 1310.0,
@@ -575,8 +576,8 @@ class DemoFleetPoller:
                 ActiveRequest(
                     id="51be84c90d2a",
                     state="admitted",
-                    queued_at=now - 10.0,
-                    admitted_at=now - 9.4,
+                    queued_at=now - elapsed2 - 0.6,
+                    admitted_at=now - elapsed2,
                     prompt_tokens=6840,
                     first_engine_token_s=0.92,
                 )
@@ -627,6 +628,9 @@ class DemoFleetPoller:
             SlotInfo(id=3, n_ctx=262144, is_processing=False),
         ]
 
+        elapsed_llama_s0 = 14.2 + (t % 18)
+        elapsed_llama_s1 = 7.1 + (t % 15)
+
         s_llama = StrataSnapshot(
             url="http://100.64.0.13:8081",
             server_name="llama-box",
@@ -657,7 +661,7 @@ class DemoFleetPoller:
                 "prompt_tokens": 27850,
                 "reused": 17550,
                 "generated": llama_slots[0].decoded + llama_slots[1].decoded,
-                "elapsed_s": 14.2 + (t % 18),
+                "elapsed_s": elapsed_llama_s0,
             },
             status={"busy": True, "phase": "generating"},
             v1_status={"model": "qwen4-35b-a3b-q6_k", "engine": "b13112"},
@@ -706,8 +710,8 @@ class DemoFleetPoller:
                 ActiveRequest(
                     id=f"s0:{llama_slots[0].id_task}",
                     state="admitted",
-                    queued_at=now - 14.2,
-                    admitted_at=now - 14.0,
+                    queued_at=now - elapsed_llama_s0 - 0.2,
+                    admitted_at=now - elapsed_llama_s0,
                     prompt_tokens=llama_slots[0].prompt_tokens,
                     first_engine_token_s=0.95,
                     generated=llama_slots[0].decoded,
@@ -716,8 +720,8 @@ class DemoFleetPoller:
                 ActiveRequest(
                     id=f"s1:{llama_slots[1].id_task}",
                     state="admitted",
-                    queued_at=now - 7.1,
-                    admitted_at=now - 6.9,
+                    queued_at=now - elapsed_llama_s1 - 0.2,
+                    admitted_at=now - elapsed_llama_s1,
                     prompt_tokens=llama_slots[1].prompt_tokens,
                     first_engine_token_s=0.78,
                     generated=llama_slots[1].decoded,
@@ -746,6 +750,7 @@ class DemoFleetPoller:
         self._rtx_ram.append(29.0)
 
         rtx_tail = "".join(_RTX_CHUNKS) if rtx_busy else ""
+        elapsed3 = float((t % 8) + 1)
 
         s3 = StrataSnapshot(
             url="http://100.64.0.12:8081",
@@ -776,7 +781,7 @@ class DemoFleetPoller:
                 "reused": 3100 if rtx_busy else None,
                 "generated": (t % 8) * 115 if rtx_busy else None,
                 "max_tokens": 16384 if rtx_busy else None,
-                "elapsed_s": float((t % 8) + 1) if rtx_busy else None,
+                "elapsed_s": elapsed3 if rtx_busy else None,
                 "tok_s": tok3,
                 "tok_s_mean": 114.8,
                 "prefill_tok_s_mean": 2410.0,
@@ -840,8 +845,8 @@ class DemoFleetPoller:
                     ActiveRequest(
                         id="c09d44e12f70",
                         state="admitted",
-                        queued_at=now - 3.0,
-                        admitted_at=now - 2.6,
+                        queued_at=now - elapsed3 - 0.4,
+                        admitted_at=now - elapsed3,
                         prompt_tokens=4200,
                         first_engine_token_s=0.41,
                     )

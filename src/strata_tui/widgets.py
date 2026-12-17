@@ -8,9 +8,12 @@ from textual.containers import Vertical
 from textual.widgets import Sparkline, Static
 
 from strata_tui.models import (
+    CompletedRequest,
+    SlotInfo,
     StrataSnapshot,
     fmt_backend_label,
     fmt_bytes_gib,
+    fmt_clock,
     fmt_compact_int,
     fmt_duration,
     fmt_mib_auto,
@@ -1206,6 +1209,86 @@ class FleetCacheCard(Static):
         self.update(out)
 
 
+def _active_timing(snap: StrataSnapshot) -> tuple[float | None, float | None]:
+    """Return (start_ts, elapsed_s) for a busy node's current activity."""
+    raw_elapsed = snap.live.get("elapsed_s")
+    if raw_elapsed is None:
+        raw_elapsed = snap.status.get("elapsed_s")
+    elapsed_s: float | None = None
+    if raw_elapsed is not None:
+        try:
+            elapsed_s = max(0.0, float(raw_elapsed))
+        except (TypeError, ValueError):
+            elapsed_s = None
+
+    admitted = [r for r in snap.active_requests if r.state == "admitted"]
+    candidates = admitted or snap.active_requests
+    starts = [
+        ts
+        for r in candidates
+        for ts in (r.admitted_at if (r.admitted_at and r.admitted_at > 0) else r.queued_at,)
+        if ts is not None and ts > 0
+    ]
+    start_ts: float | None = min(starts) if starts else None
+
+    if start_ts is not None:
+        if (elapsed_s is None or len(candidates) > 1) and snap.sampled_at > 0:
+            elapsed_s = max(0.0, snap.sampled_at - start_ts)
+    elif elapsed_s is not None and snap.sampled_at > 0:
+        start_ts = max(0.0, snap.sampled_at - elapsed_s)
+
+    return start_ts, elapsed_s
+
+
+def _slot_timing(snap: StrataSnapshot, slot: SlotInfo) -> tuple[float | None, float | None]:
+    """Return (start_ts, elapsed_s) for a specific processing slot when available."""
+    exact_id = f"s{slot.id}:{slot.id_task}" if slot.id_task is not None else f"slot-{slot.id}"
+    prefix = f"s{slot.id}:"
+    req = next((r for r in snap.active_requests if r.id == exact_id), None)
+    if req is None:
+        req = next(
+            (r for r in snap.active_requests if r.id.startswith(prefix) or r.id == f"slot-{slot.id}"),
+            None,
+        )
+    if req is None:
+        return None, None
+    start_ts = req.admitted_at if (req.admitted_at and req.admitted_at > 0) else req.queued_at
+    if start_ts is not None and start_ts > 0:
+        dur = max(0.0, snap.sampled_at - start_ts) if snap.sampled_at > 0 else None
+        return start_ts, dur
+    return None, None
+
+
+def _append_timing(
+    out: Text,
+    start_ts: float | None,
+    stop_ts: float | None,
+    duration_s: float | None,
+    *,
+    active: bool,
+) -> int:
+    """Append 'HH:MM:SS–HH:MM:SS   31.6s  ' (or 'HH:MM:SS–running   12.4s  ') and return width."""
+    if active:
+        if start_ts is not None and start_ts > 0:
+            out.append(fmt_clock(start_ts), style="#8b949e")
+            out.append("–", style="#6e7681")
+            out.append(f"{'running':<8}", style="#3fb950")
+        else:
+            out.append(f"{'running':<17}", style="#3fb950")
+    else:
+        if start_ts is not None and start_ts > 0 and stop_ts is not None and stop_ts > 0:
+            out.append(fmt_clock(start_ts), style="#8b949e")
+            out.append("–", style="#6e7681")
+            out.append(fmt_clock(stop_ts), style="#8b949e")
+        else:
+            out.append(f"{'—':<17}", style="#6e7681")
+
+    dur_str = fmt_duration(duration_s)
+    dur_col = f" {dur_str:>7}  "
+    out.append(dur_col, style="#e6edf3" if active else "#c9d1d9")
+    return 17 + len(dur_col)
+
+
 class FleetActivityPanel(Static):
     """Live tails from busy nodes plus latest completed requests across the fleet."""
 
@@ -1216,58 +1299,110 @@ class FleetActivityPanel(Static):
         out = Text()
         lines = 0
 
-        # Active tails or live slot activity from busy nodes
+        # Collect active nodes and recent completed requests first so server columns align
+        active_entries: list[tuple[StrataSnapshot, str, list[SlotInfo]]] = []
         for s in snapshots:
             if not s.connected:
                 continue
             tail = (s.status.get("tail") or "").strip()
-            busy = bool(s.status.get("busy")) or str(s.live.get("state") or "idle").lower() != "idle"
-            if busy and tail:
-                phase = str(s.status.get("phase") or s.live.get("phase") or "gen").upper()
-                snippet = " ".join(tail.splitlines())
-                avail = (
-                    max(60, self.content_size.width - len(s.server_name) - 15)
-                    if self.content_size.width > 0
-                    else 105
-                )
-                if len(snippet) > avail:
-                    snippet = "…" + snippet[-(avail - 1) :]
-                out.append(f"[{s.server_name}] ", style="bold #39c5cf")
-                out.append(f"{phase:<9} ", style="bold #d29922" if phase == "THINKING" else "bold #3fb950")
-                out.append(snippet + "\n", style="italic #c9d1d9" if phase == "THINKING" else "#e6edf3")
-                lines += 1
-            elif busy and s.slots:
-                running = [sl for sl in s.slots if sl.is_processing]
-                if running:
-                    slot_desc = ", ".join(
-                        f"s{sl.id}: in {sl.prompt_tokens:,} → out {sl.decoded:,}"
-                        for sl in running[:3]
-                    )
-                    if len(running) > 3:
-                        slot_desc += f" +{len(running) - 3}"
-                    out.append(f"[{s.server_name}] ", style="bold #39c5cf")
-                    out.append(f"{len(running)}/{len(s.slots)} slots ", style="bold #3fb950")
-                    out.append(slot_desc + "\n", style="#e6edf3")
-                    lines += 1
+            state = str(s.live.get("state") or ("generating" if s.status.get("busy") else "idle")).lower()
+            busy = bool(s.status.get("busy")) or state not in ("idle", "ready")
+            if not busy:
+                continue
+            running_slots = [sl for sl in s.slots if sl.is_processing] if s.slots else []
+            active_entries.append((s, tail, running_slots))
 
-        # Most recent completed requests across all nodes
-        recent_all: list[tuple[float, str, object]] = []
+        recent_all: list[tuple[float, str, CompletedRequest]] = []
         for s in snapshots:
             for r in s.completed_requests[:50]:
                 recent_all.append((r.time, s.server_name, r))
         recent_all.sort(key=lambda x: x[0], reverse=True)
+        visible_recent = recent_all[:50]
 
-        if recent_all:
+        visible_names = [s.server_name for s, _, _ in active_entries] + [
+            sname for _, sname, _ in visible_recent
+        ]
+        tag_w = max((len(n) + 2 for n in visible_names), default=0)
+
+        # Active tails or live slot activity from busy nodes
+        for s, tail, running in active_entries:
+            start_ts, elapsed_s = _active_timing(s)
+            tag = f"{f'[{s.server_name}]':<{tag_w}}  "
+            if tail:
+                phase = str(s.status.get("phase") or s.live.get("phase") or "gen").upper()
+                phase_col = f"{phase:<9} "
+                out.append(tag, style="bold #39c5cf")
+                timing_w = _append_timing(out, start_ts, None, elapsed_s, active=True)
+                out.append(
+                    phase_col,
+                    style="bold #d29922" if phase == "THINKING" else "bold #3fb950",
+                )
+                snippet = " ".join(tail.splitlines())
+                prefix_len = len(tag) + timing_w + len(phase_col)
+                avail = (
+                    max(20, self.content_size.width - prefix_len)
+                    if self.content_size.width > 0
+                    else 80
+                )
+                if len(snippet) > avail:
+                    snippet = "…" + snippet[-(avail - 1) :]
+                out.append(snippet + "\n", style="italic #c9d1d9" if phase == "THINKING" else "#e6edf3")
+                lines += 1
+            elif running:
+                slot_parts: list[str] = []
+                for sl in running[:3]:
+                    part = f"s{sl.id}: in {sl.prompt_tokens:,} → out {sl.decoded:,}"
+                    if len(running) > 1:
+                        _, sl_dur = _slot_timing(s, sl)
+                        if sl_dur is not None:
+                            part += f" ({fmt_duration(sl_dur)})"
+                    slot_parts.append(part)
+                slot_desc = ", ".join(slot_parts)
+                if len(running) > 3:
+                    slot_desc += f" +{len(running) - 3}"
+                out.append(tag, style="bold #39c5cf")
+                _append_timing(out, start_ts, None, elapsed_s, active=True)
+                out.append(f"{len(running)}/{len(s.slots)} slots ", style="bold #3fb950")
+                out.append(slot_desc + "\n", style="#e6edf3")
+                lines += 1
+            else:
+                phase = str(s.status.get("phase") or s.live.get("phase") or s.live.get("state") or "busy").upper()
+                out.append(tag, style="bold #39c5cf")
+                _append_timing(out, start_ts, None, elapsed_s, active=True)
+                out.append(
+                    f"{phase:<9} ",
+                    style="bold #d29922" if phase == "THINKING" else "bold #3fb950",
+                )
+                details: list[str] = []
+                ptok = s.live.get("prompt_tokens")
+                gen = s.live.get("generated")
+                tok_s = float(s.live.get("tok_s") or 0.0)
+                active_slots = int(s.engine.get("active_slots") or 0)
+                if ptok is not None and gen is not None:
+                    details.append(f"in {int(ptok):,} → out {int(gen):,}")
+                elif ptok is not None:
+                    details.append(f"in {int(ptok):,} tokens")
+                elif active_slots > 0:
+                    details.append(f"{active_slots} active")
+                if tok_s > 0.1:
+                    details.append(f"{tok_s:.1f} t/s")
+                out.append((" · ".join(details) if details else "in progress…") + "\n", style="#e6edf3")
+                lines += 1
+
+        # Most recent completed requests across all nodes
+        if visible_recent:
             if lines > 0:
                 out.append("\n")
-            for _, sname, req in recent_all[:50]:
+            for _, sname, req in visible_recent:
                 dec = f"{req.decode_tok_s:.1f} t/s" if req.decode_tok_s else "—"
                 draft = f"draft {req.draft_accept_pct:.0f}%" if req.draft_accept_pct is not None else ""
-                out.append(f"[{sname}] ", style="#58a6ff")
-                out.append(f"{req.id[:8]} ", style="#8b949e")
+                tag = f"{f'[{sname}]':<{tag_w}}  "
+                out.append(tag, style="#58a6ff")
+                _append_timing(out, req.started_at, req.time, req.duration_s, active=False)
+                out.append(f"{req.id[:8]:<8} ", style="#8b949e")
                 out.append(f"{req.finish or 'done':<6} ", style="#3fb950" if req.finish == "stop" else "#d29922")
                 out.append(
-                    f"in {req.prompt_tokens:,} → out {req.output_tokens:,} · {dec} · {fmt_duration(req.duration_s)}",
+                    f"in {req.prompt_tokens:,} → out {req.output_tokens:,} · {dec}",
                     style="#c9d1d9",
                 )
                 if draft:

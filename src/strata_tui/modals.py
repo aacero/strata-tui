@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
-
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -16,14 +14,13 @@ from strata_tui.models import (
     ActiveRequest,
     ActivityEvent,
     CompletedRequest,
+    fmt_clock,
     fmt_duration,
 )
 
 
 def _fmt_ts(ts: float | None) -> str:
-    if not ts or ts <= 0:
-        return "—"
-    return dt.datetime.fromtimestamp(ts).strftime("%H:%M:%S")
+    return fmt_clock(ts)
 
 
 class RequestDetailModal(ModalScreen[None]):

@@ -18,13 +18,16 @@ from strata_tui.models import (
     ActiveRequest,
     ActivityEvent,
     CompletedRequest,
+    SlotInfo,
     StrataSnapshot,
     SysfsGpuInfo,
     fmt_bytes_gib,
+    fmt_clock,
     fmt_compact_int,
     fmt_duration,
     render_bar,
 )
+from strata_tui.widgets import FleetActivityPanel
 
 
 def test_is_local_url() -> None:
@@ -996,3 +999,150 @@ async def test_fleet_servers_pane_sizes_to_server_count() -> None:
         assert fleet_table.max_scroll_y > 0
         assert fleet_box.region.height <= 18
         assert activity.region.height >= 9
+
+
+def test_completed_request_started_at_and_fmt_clock() -> None:
+    assert fmt_clock(None) == "—"
+    assert fmt_clock(0.0) == "—"
+    assert fmt_clock(-5.0) == "—"
+
+    stop_ts = 1_700_000_100.0
+    req = CompletedRequest(id="req1", time=stop_ts, duration_s=41.2)
+    assert req.started_at == pytest.approx(stop_ts - 41.2)
+    assert len(fmt_clock(stop_ts)) == 8
+    assert fmt_clock(stop_ts).count(":") == 2
+
+    req_no_time = CompletedRequest(id="req2", time=0.0, duration_s=12.0)
+    assert req_no_time.started_at is None
+
+
+@pytest.mark.asyncio
+async def test_fleet_activity_panel_shows_start_stop_duration() -> None:
+    """Fleet Live Activity renders start/stop/duration for active and completed rows."""
+    from rich.console import Console
+
+    now = 1_700_000_200.0
+    s_strata = StrataSnapshot(
+        url="http://100.64.0.10:8081",
+        server_name="strix-01",
+        connected=True,
+        sampled_at=now,
+        live={"state": "generating", "phase": "answering", "elapsed_s": 12.4},
+        status={"busy": True, "phase": "answering", "tail": "streaming answer tokens"},
+        active_requests=[
+            ActiveRequest(
+                id="act11111",
+                state="admitted",
+                queued_at=now - 13.0,
+                admitted_at=now - 12.4,
+                prompt_tokens=2048,
+            )
+        ],
+        completed_requests=[
+            CompletedRequest(
+                id="done1111abcd",
+                time=now - 30.0,
+                duration_s=41.2,
+                finish="stop",
+                prompt_tokens=4000,
+                output_tokens=1200,
+                decode_tok_s=80.5,
+                drafts_offered=100,
+                drafts_accepted=75,
+            ),
+            CompletedRequest(
+                id="notime99",
+                time=0.0,
+                duration_s=9.5,
+                finish="length",
+                prompt_tokens=500,
+                output_tokens=200,
+            ),
+        ],
+    )
+    s_llama = StrataSnapshot(
+        url="http://100.64.0.13:8081",
+        server_name="llama-box",
+        backend="llamacpp",
+        connected=True,
+        sampled_at=now,
+        live={"state": "generating", "phase": "generating", "elapsed_s": 14.0},
+        status={"busy": True, "phase": "generating"},
+        slots=[
+            SlotInfo(id=0, is_processing=True, id_task=101, prompt_tokens=1000, decoded=120),
+            SlotInfo(id=1, is_processing=True, id_task=102, prompt_tokens=500, decoded=40),
+            SlotInfo(id=2, is_processing=False),
+        ],
+        active_requests=[
+            ActiveRequest(id="s0:101", state="admitted", admitted_at=now - 14.0, queued_at=now - 14.0),
+            ActiveRequest(id="s1:102", state="admitted", admitted_at=now - 6.5, queued_at=now - 6.5),
+        ],
+    )
+    s_prefill = StrataSnapshot(
+        url="http://100.64.0.14:8081",
+        server_name="prefill-node",
+        connected=True,
+        sampled_at=now,
+        live={"state": "prefilling", "phase": "prefill", "prompt_tokens": 12000, "elapsed_s": 2.3},
+        status={"busy": True, "phase": "prefill", "tail": ""},
+    )
+    s_ollama = StrataSnapshot(
+        url="http://100.64.0.15:8081",
+        server_name="ollama-idle",
+        backend="ollama",
+        connected=True,
+        sampled_at=now,
+        live={"state": "ready", "phase": "loaded"},
+        status={"busy": False},
+    )
+
+    servers = [
+        ServerConfig(name=s.server_name, url=s.url, backend=s.backend)
+        for s in (s_strata, s_llama, s_prefill, s_ollama)
+    ]
+    app = StrataDashboardApp(servers=servers, interval=60.0)
+    snaps = [s_strata, s_llama, s_prefill, s_ollama]
+
+    async def fake_poll() -> list[StrataSnapshot]:
+        return snaps
+
+    app._fleet.poll_all = fake_poll  # type: ignore[method-assign]
+    async with app.run_test(size=(160, 44)) as pilot:
+        await pilot.pause(0.15)
+        panel = app.query_one("#fleet-activity", FleetActivityPanel)
+        panel.update_fleet(snaps)
+        await pilot.pause(0.05)
+
+        console = Console(width=160, height=44, record=True)
+        console.print(app.screen._compositor)
+        text = console.export_text()
+
+        # Active Strata tail: start–running + elapsed duration
+        assert f"{fmt_clock(now - 12.4)}–running" in text
+        assert "12.4s" in text
+        assert "streaming answer tokens" in text
+
+        # Active llama.cpp slots: earliest start–running + elapsed + per-slot durations
+        assert f"{fmt_clock(now - 14.0)}–running" in text
+        assert "14.0s" in text
+        assert "(6.5s)" in text
+
+        # Active node without tail (prefilling): start–running + elapsed
+        assert f"{fmt_clock(now - 2.3)}–running" in text
+        assert "2.3s" in text
+        assert "in 12,000 tokens" in text
+
+        # Idle/ready Ollama node is not shown as active
+        assert "[ollama-idle]" not in text
+
+        # Completed request: start–stop + duration (without duplicated trailing duration)
+        done_start = fmt_clock(now - 30.0 - 41.2)
+        done_stop = fmt_clock(now - 30.0)
+        assert f"{done_start}–{done_stop}" in text
+        assert "41.2s" in text
+        assert "done1111" in text
+        assert "draft 75%" in text
+
+        # Completed request with missing timestamp still shows duration
+        assert "notime99" in text
+        assert "9.5s" in text
