@@ -2,6 +2,18 @@
 
 All notable changes to `strata-tui` are documented in this file.
 
+## [0.3.0] - 2026-12-17
+
+### Added
+- **Start/stop timestamps and durations in Fleet Live Activity**:
+  - Active nodes now display `HH:MM:SS–running` and live elapsed duration alongside aligned server columns across streaming tails, multi-slot `llama.cpp` activity (with per-slot durations), and busy non-tail phases (such as prefilling).
+  - Completed requests now show `HH:MM:SS–HH:MM:SS` start–stop windows and elapsed durations (computed via `CompletedRequest.started_at` and shared `fmt_clock` formatting).
+- **View-cycling keybindings**: bound `←` / `→` arrow keys and `<` / `>` (in addition to `Tab` / `Shift+Tab`, `[` / `]`, and `/`) to cycle between Fleet and Node views.
+
+### Changed
+- **Dynamic Fleet Overview layout**: sized the **Inference Servers** pane to fit the configured server count (capped at 50% height with scrolling for large fleets) and expanded **Fleet Live Activity** to fill the remaining vertical space (showing up to 50 recent completed requests and width-aware live tails).
+- **STRATA branding & documentation**: rebranded the UI and docs around the **STRATA** acronym (**S**erver **T**elemetry, **R**untime & **A**I **T**hroughput **A**nalyzer), refreshed screenshots and asciinema demo recording, and added a blog link to `README.md`.
+
 ## [0.2.0] - 2026-12-11
 
 ### Added
