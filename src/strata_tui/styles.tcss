@@ -64,8 +64,8 @@ Screen {
 }
 
 #fleet-table-container {
-    height: 1fr;
-    min-height: 9;
+    height: auto;
+    max-height: 50%;
     border: round #30363d;
     border-title-color: #8b949e;
     border-title-style: bold;
@@ -74,12 +74,13 @@ Screen {
 }
 
 #fleet-table {
-    height: 1fr;
+    height: auto;
     background: #161b22;
 }
 
 #fleet-activity {
-    height: 9;
+    height: 1fr;
+    min-height: 9;
     border: round #30363d;
     border-title-color: #8b949e;
     border-title-style: bold;

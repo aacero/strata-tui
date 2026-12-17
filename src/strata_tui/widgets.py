@@ -1225,8 +1225,13 @@ class FleetActivityPanel(Static):
             if busy and tail:
                 phase = str(s.status.get("phase") or s.live.get("phase") or "gen").upper()
                 snippet = " ".join(tail.splitlines())
-                if len(snippet) > 105:
-                    snippet = "…" + snippet[-104:]
+                avail = (
+                    max(60, self.content_size.width - len(s.server_name) - 15)
+                    if self.content_size.width > 0
+                    else 105
+                )
+                if len(snippet) > avail:
+                    snippet = "…" + snippet[-(avail - 1) :]
                 out.append(f"[{s.server_name}] ", style="bold #39c5cf")
                 out.append(f"{phase:<9} ", style="bold #d29922" if phase == "THINKING" else "bold #3fb950")
                 out.append(snippet + "\n", style="italic #c9d1d9" if phase == "THINKING" else "#e6edf3")
@@ -1248,14 +1253,14 @@ class FleetActivityPanel(Static):
         # Most recent completed requests across all nodes
         recent_all: list[tuple[float, str, object]] = []
         for s in snapshots:
-            for r in s.completed_requests[:5]:
+            for r in s.completed_requests[:50]:
                 recent_all.append((r.time, s.server_name, r))
         recent_all.sort(key=lambda x: x[0], reverse=True)
 
         if recent_all:
             if lines > 0:
                 out.append("\n")
-            for _, sname, req in recent_all[: max(2, 6 - lines)]:
+            for _, sname, req in recent_all[:50]:
                 dec = f"{req.decode_tok_s:.1f} t/s" if req.decode_tok_s else "—"
                 draft = f"draft {req.draft_accept_pct:.0f}%" if req.draft_accept_pct is not None else ""
                 out.append(f"[{sname}] ", style="#58a6ff")

@@ -923,3 +923,76 @@ async def test_llamacpp_poller_caches_static_metadata() -> None:
         assert hits["/metrics"] == 3
     finally:
         await poller.close()
+
+
+@pytest.mark.asyncio
+async def test_fleet_servers_pane_sizes_to_server_count() -> None:
+    """Inference Servers pane fits server count tightly so Fleet Live Activity gets the freed space."""
+    from rich.console import Console
+
+    # 4 demo servers on a wide 160x44 terminal: border(2) + header(1) + 4 rows = 7 rows
+    demo_app = StrataDashboardApp(demo=True, interval=60.0)
+    async with demo_app.run_test(size=(160, 44)) as pilot:
+        await pilot.pause(0.15)
+        fleet_box = demo_app.query_one("#fleet-table-container")
+        fleet_table = demo_app.query_one("#fleet-table")
+        activity = demo_app.query_one("#fleet-activity")
+
+        assert fleet_table.row_count == 4
+        assert fleet_box.region.height == 7
+        assert fleet_table.max_scroll_y == 0
+        # Freed vertical space goes to Fleet Live Activity (well above the old fixed 9 rows)
+        assert activity.region.height >= 20
+
+        # All 8 demo completed requests render instead of being truncated to the old 6-line cap
+        console = Console(width=160, height=44, record=True)
+        console.print(demo_app.screen._compositor)
+        text = console.export_text()
+        assert "9a77e120" in text
+        assert "4e09ac51" in text
+
+    # 2 servers shrink even tighter: border(2) + header(1) + 2 rows = 5 rows
+    two_servers = [
+        ServerConfig(name="node-1", url="http://100.64.0.10:8081"),
+        ServerConfig(name="node-2", url="http://100.64.0.11:8081"),
+    ]
+    two_app = StrataDashboardApp(servers=two_servers, interval=60.0)
+    two_snaps = [
+        StrataSnapshot(url=s.url, server_name=s.name, connected=False, error="offline")
+        for s in two_servers
+    ]
+
+    async def fake_two() -> list[StrataSnapshot]:
+        return two_snaps
+
+    two_app._fleet.poll_all = fake_two  # type: ignore[method-assign]
+    async with two_app.run_test(size=(160, 44)) as pilot:
+        await pilot.pause(0.15)
+        fleet_box = two_app.query_one("#fleet-table-container")
+        activity = two_app.query_one("#fleet-activity")
+        assert fleet_box.region.height == 5
+        assert activity.region.height >= 25
+
+    # Large fleet (20 servers) caps height at 50% and scrolls so Fleet Live Activity stays visible
+    many_servers = [
+        ServerConfig(name=f"node-{i:02d}", url=f"http://100.64.0.{10 + i}:8081")
+        for i in range(20)
+    ]
+    many_app = StrataDashboardApp(servers=many_servers, interval=60.0)
+    many_snaps = [
+        StrataSnapshot(url=s.url, server_name=s.name, connected=False, error="offline")
+        for s in many_servers
+    ]
+
+    async def fake_many() -> list[StrataSnapshot]:
+        return many_snaps
+
+    many_app._fleet.poll_all = fake_many  # type: ignore[method-assign]
+    async with many_app.run_test(size=(160, 38)) as pilot:
+        await pilot.pause(0.15)
+        fleet_box = many_app.query_one("#fleet-table-container")
+        fleet_table = many_app.query_one("#fleet-table")
+        activity = many_app.query_one("#fleet-activity")
+        assert fleet_table.max_scroll_y > 0
+        assert fleet_box.region.height <= 18
+        assert activity.region.height >= 9
