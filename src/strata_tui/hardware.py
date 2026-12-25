@@ -7,6 +7,7 @@ import platform
 import re
 import shutil
 import subprocess
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -153,17 +154,64 @@ def read_sysfs_gpu(drm_root: Path = Path("/sys/class/drm")) -> SysfsGpuInfo | No
     return info
 
 
+@dataclass
+class _IntelDeltaState:
+    lock: threading.Lock = None  # type: ignore[assignment]
+    prev_rc6: dict[str, tuple[float, int]] = None  # type: ignore[assignment]
+    prev_rapl: tuple[float, int, int | None] | None = None
+
+    def __post_init__(self) -> None:
+        if self.lock is None:
+            self.lock = threading.Lock()
+        if self.prev_rc6 is None:
+            self.prev_rc6 = {}
+
+
+_DEFAULT_INTEL_STATE = _IntelDeltaState()
+
+
+def _read_intel_rapl_zone(powercap_root: Path) -> tuple[int, int | None] | None:
+    """Return (energy_uj, max_energy_range_uj) for Intel RAPL package-0 if world-readable."""
+    if not powercap_root.is_dir():
+        return None
+    try:
+        candidates = sorted(p for p in powercap_root.iterdir() if p.name.startswith("intel-rapl:"))
+    except OSError:
+        return None
+    fallback: tuple[int, int | None] | None = None
+    for zone in candidates:
+        if zone.name.count(":") != 1:
+            continue
+        energy = _read_int(zone / "energy_uj")
+        if energy is None:
+            continue
+        max_range = _read_int(zone / "max_energy_range_uj")
+        name = (_read_text(zone / "name") or "").lower()
+        if name == "package-0" or name.startswith("package"):
+            return energy, max_range
+        if fallback is None:
+            fallback = (energy, max_range)
+    return fallback
+
+
 def read_intel_gpu(
     drm_root: Path = Path("/sys/class/drm"),
     hwmon_root: Path = Path("/sys/class/hwmon"),
+    powercap_root: Path = Path("/sys/class/powercap"),
+    *,
+    state: _IntelDeltaState | None = None,
+    now_mono: float | None = None,
 ) -> SysfsGpuInfo | None:
-    """Read Intel i915/Xe iGPU frequency and package thermal sensor if present."""
+    """Read Intel i915/Xe iGPU frequency, temp, RC6-based busy %, and optional RAPL package power."""
     if not drm_root.is_dir():
         return None
     try:
         entries = sorted(os.listdir(drm_root))
     except OSError:
         return None
+    st = state if state is not None else _DEFAULT_INTEL_STATE
+    now = time.monotonic() if now_mono is None else now_mono
+
     for name in entries:
         if not _CARD_RE.match(name):
             continue
@@ -184,9 +232,44 @@ def read_intel_gpu(
                                 break
                 except OSError:
                     pass
+
+            rc6_ms = _read_int(card_dir / "gt" / "gt0" / "rc6_residency_ms")
+            if rc6_ms is None:
+                rc6_ms = _read_int(card_dir / "power" / "rc6_residency_ms")
+
+            gpu_busy_pct: float | None = None
+            power_w: float | None = None
+            rapl = _read_intel_rapl_zone(powercap_root)
+
+            with st.lock:
+                if rc6_ms is not None:
+                    prev = st.prev_rc6.get(name)
+                    if prev is not None:
+                        dt_s = now - prev[0]
+                        d_rc6_ms = rc6_ms - prev[1]
+                        if dt_s >= 0.05 and d_rc6_ms >= 0:
+                            idle_frac = (d_rc6_ms / 1000.0) / dt_s
+                            gpu_busy_pct = round(max(0.0, min(100.0, (1.0 - idle_frac) * 100.0)), 1)
+                    st.prev_rc6[name] = (now, rc6_ms)
+
+                if rapl is not None:
+                    energy_uj, max_range_uj = rapl
+                    prev_r = st.prev_rapl
+                    if prev_r is not None:
+                        dt_s = now - prev_r[0]
+                        if dt_s >= 0.05:
+                            d_uj = energy_uj - prev_r[1]
+                            if d_uj < 0 and max_range_uj is not None:
+                                d_uj += max_range_uj
+                            if d_uj >= 0:
+                                power_w = round((d_uj / 1_000_000.0) / dt_s, 2)
+                    st.prev_rapl = (now, energy_uj, max_range_uj)
+
             return SysfsGpuInfo(
                 card=name,
                 gpu_name="Intel Iris Xe / iGPU",
+                gpu_busy_pct=gpu_busy_pct,
+                power_w=power_w,
                 sclk_mhz=float(freq_mhz) if freq_mhz is not None else None,
                 temp_c=temp_c,
             )
@@ -275,6 +358,7 @@ class HostMetricsReader:
         self._prev_cpu: tuple[int, int] | None = None
         self._prev_disk: tuple[float, int, int] | None = None
         self._static_cpu_cache: tuple[str | None, int | None, int | None] | None = None
+        self._intel_state = _IntelDeltaState()
 
     def read(self) -> HostCpuMemInfo:
         if self._proc_root.is_dir():
@@ -480,7 +564,7 @@ def read_local_hardware(
     elif include_nvidia:
         gpu = read_nvidia_smi()
     if gpu is None:
-        gpu = read_intel_gpu(drm_root=drm_root)
+        gpu = read_intel_gpu(drm_root=drm_root, state=reader._intel_state)
 
     has_host = any(
         v is not None

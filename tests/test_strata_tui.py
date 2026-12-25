@@ -877,6 +877,49 @@ def test_api_key_file_and_intel_gpu(tmp_path: Path) -> None:
     assert intel.temp_c == pytest.approx(41.5)
 
 
+def test_intel_gpu_rc6_busy_pct_and_rapl_power_delta(tmp_path: Path) -> None:
+    from strata_tui.hardware import _IntelDeltaState
+
+    drm = tmp_path / "drm"
+    card = drm / "card1"
+    (card / "device").mkdir(parents=True)
+    (card / "device" / "vendor").write_text("0x8086\n")
+    (card / "gt_cur_freq_mhz").write_text("1200\n")
+    rc6_dir = card / "gt" / "gt0"
+    rc6_dir.mkdir(parents=True)
+    (rc6_dir / "rc6_residency_ms").write_text("1000\n")
+
+    powercap = tmp_path / "powercap"
+    pkg = powercap / "intel-rapl:0"
+    pkg.mkdir(parents=True)
+    (pkg / "name").write_text("package-0\n")
+    (pkg / "energy_uj").write_text("10000000\n")
+    (pkg / "max_energy_range_uj").write_text("100000000\n")
+
+    state = _IntelDeltaState()
+    s1 = read_intel_gpu(drm_root=drm, hwmon_root=tmp_path / "hwmon", powercap_root=powercap, state=state, now_mono=10.0)
+    assert s1 is not None
+    assert s1.gpu_busy_pct is None
+    assert s1.power_w is None
+
+    # After 2.0s: 500ms in RC6 sleep -> 75% busy; 30J energy -> 15.0W
+    (rc6_dir / "rc6_residency_ms").write_text("1500\n")
+    (pkg / "energy_uj").write_text("40000000\n")
+    s2 = read_intel_gpu(drm_root=drm, hwmon_root=tmp_path / "hwmon", powercap_root=powercap, state=state, now_mono=12.0)
+    assert s2 is not None
+    assert s2.gpu_busy_pct == pytest.approx(75.0)
+    assert s2.power_w == pytest.approx(15.0)
+
+    # Wraparound over 1.0s: 1000ms in RC6 -> 0% busy; 95M -> 5M (+100M range = 10M uJ = 10.0W)
+    (rc6_dir / "rc6_residency_ms").write_text("2500\n")
+    (pkg / "energy_uj").write_text("5000000\n")
+    state.prev_rapl = (12.0, 95_000_000, 100_000_000)
+    s3 = read_intel_gpu(drm_root=drm, hwmon_root=tmp_path / "hwmon", powercap_root=powercap, state=state, now_mono=13.0)
+    assert s3 is not None
+    assert s3.gpu_busy_pct == pytest.approx(0.0)
+    assert s3.power_w == pytest.approx(10.0)
+
+
 def test_merge_host_hardware_populates_discrete_nvidia_vram() -> None:
     poller = StrataPoller(url="http://100.64.0.23:8081", name="gpu-node", enable_sysfs=False)
     snap = StrataSnapshot(url="http://100.64.0.23:8081", server_name="gpu-node", backend="llamacpp")
