@@ -27,7 +27,7 @@ from strata_tui.models import (
     fmt_duration,
     render_bar,
 )
-from strata_tui.widgets import FleetActivityPanel
+from strata_tui.widgets import FleetActivityPanel, LiveInferencePanel
 
 
 def test_is_local_url() -> None:
@@ -1189,3 +1189,99 @@ async def test_fleet_activity_panel_shows_start_stop_duration() -> None:
         # Completed request with missing timestamp still shows duration
         assert "notime99" in text
         assert "9.5s" in text
+
+
+def test_snapshot_is_busy_treats_ready_as_not_busy() -> None:
+    url = "http://127.0.0.1:11434"
+    assert not StrataSnapshot(url=url, live={"state": "idle"}, status={"busy": False}).is_busy
+    assert not StrataSnapshot(url=url, live={"state": "ready", "phase": "loaded"}, status={"busy": False}).is_busy
+    assert not StrataSnapshot(url=url, live={"state": "READY"}, status={}).is_busy
+    assert StrataSnapshot(url=url, live={"state": "ready"}, status={"busy": True}).is_busy
+    assert StrataSnapshot(url=url, live={"state": "generating"}, status={"busy": False}).is_busy
+    assert StrataSnapshot(url=url, live={}, status={"busy": True}).is_busy
+    assert not StrataSnapshot(url=url, live={}, status={}).is_busy
+
+
+@pytest.mark.asyncio
+async def test_ollama_ready_not_shown_as_busy_in_fleet_and_detail() -> None:
+    from rich.console import Console
+
+    s_ollama = StrataSnapshot(
+        url="http://100.64.0.15:11434",
+        server_name="ollama-ready",
+        backend="ollama",
+        capabilities={"model_residency"},
+        connected=True,
+        live={"state": "ready", "phase": "loaded", "queued": 0, "tok_s": 0.0},
+        status={"busy": False},
+        engine={
+            "model": "qwen-test:latest",
+            "version": "0.6.0",
+            "loaded_models": 1,
+            "size_bytes": 10 * 1024**3,
+            "size_vram_bytes": 10 * 1024**3,
+        },
+    )
+    s_idle = StrataSnapshot(
+        url="http://100.64.0.16:11434",
+        server_name="ollama-idle",
+        backend="ollama",
+        capabilities={"model_residency"},
+        connected=True,
+        live={"state": "idle", "phase": "", "queued": 0, "tok_s": 0.0},
+        status={"busy": False},
+        engine={"model": "idle (unloaded)", "version": "0.6.0", "loaded_models": 0},
+    )
+    app = StrataDashboardApp(
+        servers=[
+            ServerConfig(name=s_ollama.server_name, url=s_ollama.url, backend="ollama"),
+            ServerConfig(name=s_idle.server_name, url=s_idle.url, backend="ollama"),
+        ],
+        interval=60.0,
+    )
+
+    async def fake_poll() -> list[StrataSnapshot]:
+        return [s_ollama, s_idle]
+
+    app._fleet.poll_all = fake_poll  # type: ignore[method-assign]
+    async with app.run_test(size=(160, 44)) as pilot:
+        await pilot.pause(0.15)
+        console = Console(width=160, height=44, record=True)
+        console.print(app.screen._compositor)
+        fleet_text = console.export_text()
+
+        assert "0 busy" in fleet_text
+        assert "0 active" in fleet_text
+        assert "READY" in fleet_text
+        assert "BUSY" not in fleet_text
+        assert "● ollama-ready ready" in fleet_text
+        assert "⚡ ollama-ready" not in fleet_text
+        assert "[ollama-ready]" not in fleet_text
+
+        # Switch to node detail view
+        await pilot.press("1")
+        await pilot.pause(0.1)
+        live_panel = app.query_one("#live-panel", LiveInferencePanel)
+        rendered = live_panel.render().plain
+        assert "● READY" in rendered
+        assert "⚡ READY" not in rendered
+        assert "—  tok/s" in rendered
+
+
+def test_cli_fleet_once_shows_ollama_ready_not_busy(capsys: pytest.CaptureFixture[str]) -> None:
+    from strata_tui.cli import _print_fleet_once
+
+    s_ollama = StrataSnapshot(
+        url="http://100.64.0.15:11434",
+        server_name="ollama-ready",
+        backend="ollama",
+        connected=True,
+        live={"state": "ready", "phase": "loaded", "queued": 0, "tok_s": 0.0},
+        status={"busy": False},
+        engine={"model": "qwen-test:latest"},
+    )
+    rc = _print_fleet_once([s_ollama])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "READY" in out
+    assert "BUSY" not in out

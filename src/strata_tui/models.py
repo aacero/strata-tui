@@ -326,6 +326,13 @@ class StrataSnapshot:
     def has_cap(self, cap: str) -> bool:
         return cap in self.capabilities
 
+    @property
+    def is_busy(self) -> bool:
+        state = str(
+            self.live.get("state") or ("generating" if self.status.get("busy") else "idle")
+        ).lower()
+        return bool(self.status.get("busy")) or state not in ("idle", "ready")
+
     # Sparkline series (floats, oldest -> newest)
     hist_tok_s: list[float] = field(default_factory=list)
     hist_prefill_tok_s: list[float] = field(default_factory=list)

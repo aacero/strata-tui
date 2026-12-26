@@ -383,7 +383,7 @@ def _print_fleet_once(snapshots: list[StrataSnapshot]) -> int:
             continue
         online += 1
         live = s.live
-        busy = str(live.get("state") or "idle").lower() != "idle" or bool(s.status.get("busy"))
+        busy = s.is_busy
         phase = str(live.get("phase") or s.status.get("phase") or "")
         status_str = f"[bold green]BUSY[/] ({phase})" if busy and phase else ("[bold green]BUSY[/]" if busy else "[cyan]READY[/]")
         model = str(s.engine.get("model") or s.v1_status.get("model") or "—")

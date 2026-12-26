@@ -136,11 +136,7 @@ class TopBar(Static):
     ) -> None:
         total = len(snapshots)
         online = [s for s in snapshots if s.connected]
-        busy = [
-            s
-            for s in online
-            if str(s.live.get("state") or "idle").lower() != "idle" or bool(s.status.get("busy"))
-        ]
+        busy = [s for s in online if s.is_busy]
         total_tok_s = sum(float(s.live.get("tok_s") or 0.0) for s in online)
         total_queued = sum(int(s.live.get("queued") or 0) for s in online)
         total_reqs = sum(int(s.totals.get("requests") or 0) for s in online)
@@ -203,12 +199,12 @@ class ServerTabBar(Static):
             else:
                 state = str(snap.live.get("state") or "idle").lower()
                 tok_s = float(snap.live.get("tok_s") or 0.0)
-                if state != "idle" or tok_s > 0.5:
+                if snap.is_busy or tok_s > 0.5:
                     dot = "⚡"
                     summary = f"{tok_s:.0f}t/s"
                 else:
                     dot = "●"
-                    summary = "idle"
+                    summary = "ready" if state == "ready" else "idle"
             label = f" {idx + 1} {dot} {snap.server_name or f'node{idx+1}'} {summary} "
             if is_sel:
                 out.append(label, style="bold #0d1117 on #58a6ff")
@@ -246,8 +242,12 @@ class LiveInferencePanel(Static):
         out = Text()
 
         # Status badge row
-        if state == "idle" and not st.get("busy"):
-            out.append(" ○ IDLE ", style="bold #8b949e on #21262d")
+        busy = snap.is_busy
+        if not busy:
+            if state == "ready":
+                out.append(" ● READY ", style="bold #39c5cf on #21262d")
+            else:
+                out.append(" ○ IDLE ", style="bold #8b949e on #21262d")
         elif phase == "thinking":
             out.append(" ⚡ GENERATING · THINKING ", style="bold #0d1117 on #d29922")
         elif phase in ("prefill", "reading"):
@@ -279,7 +279,7 @@ class LiveInferencePanel(Static):
         elapsed = live.get("elapsed_s") if live.get("elapsed_s") is not None else st.get("elapsed_s")
 
         out.append("\nDecode  ", style="#8b949e")
-        if tok_s is not None and (state != "idle" or float(tok_s) > 0):
+        if tok_s is not None and (busy or float(tok_s) > 0):
             out.append(f"{float(tok_s):5.1f} tok/s", style="bold #3fb950")
         else:
             out.append("   —  tok/s", style="#8b949e")
@@ -412,7 +412,7 @@ class OutputTailPanel(Static):
 
         st = snap.status
         phase = str(st.get("phase") or snap.live.get("phase") or "").lower()
-        busy = bool(st.get("busy")) or str(snap.live.get("state") or "").lower() != "idle"
+        busy = snap.is_busy
         tail = st.get("tail") or ""
         tool = st.get("tool")
 
@@ -1032,11 +1032,7 @@ class FleetThroughputCard(Static):
 
     def update_fleet(self, snapshots: list[StrataSnapshot]) -> None:
         online = [s for s in snapshots if s.connected]
-        busy = [
-            s
-            for s in online
-            if str(s.live.get("state") or "idle").lower() != "idle" or bool(s.status.get("busy"))
-        ]
+        busy = [s for s in online if s.is_busy]
         tot_tok = sum(float(s.live.get("tok_s") or 0.0) for s in online)
         tot_mean = sum(float(s.live.get("tok_s_mean") or 0.0) for s in online)
         tot_prefill = sum(float(s.live.get("prefill_tok_s_mean") or 0.0) for s in online)
@@ -1312,9 +1308,7 @@ class FleetActivityPanel(Static):
                     active_jobs.append((s, j))
                 continue
             tail = (s.status.get("tail") or "").strip()
-            state = str(s.live.get("state") or ("generating" if s.status.get("busy") else "idle")).lower()
-            busy = bool(s.status.get("busy")) or state not in ("idle", "ready")
-            if not busy:
+            if not s.is_busy:
                 continue
             running_slots = [sl for sl in s.slots if sl.is_processing] if s.slots else []
             active_entries.append((s, tail, running_slots))

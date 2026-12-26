@@ -308,7 +308,7 @@ class StrataDashboardApp(App[None]):
             st = snap.status
             state = str(live.get("state") or ("generating" if st.get("busy") else "idle")).lower()
             phase = str(live.get("phase") or st.get("phase") or "").lower()
-            busy = state != "idle" or bool(st.get("busy"))
+            busy = snap.is_busy
 
             status_txt = (
                 Text("⚡ BUSY", style="bold #3fb950")
