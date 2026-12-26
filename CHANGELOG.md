@@ -2,6 +2,21 @@
 
 All notable changes to `strata-tui` are documented in this file.
 
+## [0.4.0] - 2026-12-26
+
+### Added
+- **Stdlib-only logging reverse proxy (`strata-job-proxy`)** for per-job client and query telemetry:
+  - Added `src/strata_tui/proxy.py` (`python3 -m strata_tui.proxy` / `strata-tui --job-proxy`) to sit in front of `llama-server`, `gufo`, `Ollama`, `vLLM`, or `Strata` with zero third-party dependencies and full SSE/chunked streaming pass-through.
+  - Exposes active and recent jobs at `GET /_strata/jobs` (alias `/v1/jobs`) and `GET /_strata/health`, with optional Bearer authentication (`--jobs-token-env` / `--jobs-token-file`).
+  - Records client IP (`X-Forwarded-For` / `X-Real-Ip` / socket), Tailscale hostname resolution (`tailscale status --json` with optional `--rdns`), `Tailscale-User-Login`, `User-Agent`, model, streaming flag, HTTP status, TTFT (first byte), duration, finish reason, token counts, decode `tok/s`, and bytes in/out.
+  - **Privacy-first prompt previews**: `--capture-prompts` is off by default; when enabled, captures a whitespace-collapsed truncated preview (`--max-prompt-chars`, default `240`) from OpenAI chat/multimodal messages, completion prompts, and Responses API inputs.
+  - Added `systemd/strata-job-proxy.service` unit template and `tests/test_proxy.py`.
+- **Job polling, config, and TUI integration**:
+  - Added `JobRecord`, `StrataSnapshot.jobs`, `"jobs"` capability, and auto-detection of `/_strata/jobs` (with 60s backoff on non-proxied backends).
+  - Added optional `jobs_url`, `jobs_token_env`, and `jobs_token_file` in `servers.toml` and `--server` (`jobs=`, `jobs_token=`, `jobs_token_file=`).
+  - Updated **Fleet Live Activity**, the Node **Requests** table (`Client` column + proxy-backed rows), `RequestDetailModal` (full job breakdown + wrapped Query Preview), `HelpModal`, and `strata-tui --once` summary output.
+- **Intel i915/Xe GPU telemetry**: added RC6 busy % and optional RAPL package power readings in `hardware.py`.
+
 ## [0.3.0] - 2026-12-17
 
 ### Added
