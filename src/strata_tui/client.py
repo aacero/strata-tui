@@ -17,6 +17,7 @@ from strata_tui.models import (
     ActiveRequest,
     ActivityEvent,
     CompletedRequest,
+    JobRecord,
     SlotInfo,
     StrataSnapshot,
     SysfsGpuInfo,
@@ -68,6 +69,8 @@ class StrataPoller:
         gpu_agent_url: str | None = None,
         api_key: str | None = None,
         gpu_agent_token: str | None = None,
+        jobs_url: str | None = None,
+        jobs_token: str | None = None,
     ) -> None:
         self.url = url.rstrip("/")
         self.name = name or infer_server_name(self.url)
@@ -79,11 +82,16 @@ class StrataPoller:
         self.gpu_agent_url = gpu_agent_url.rstrip("/") if gpu_agent_url else None
         self.api_key = api_key
         self.gpu_agent_token = gpu_agent_token
+        self.jobs_url = jobs_url.rstrip("/") if jobs_url else None
+        self.jobs_token = jobs_token
         self.enable_sysfs = is_local_url(self.url) if enable_sysfs is None else enable_sysfs
         self.meta_ttl_s = STATIC_META_TTL_S
 
         self._client: httpx.AsyncClient | None = None
         self._gpu_client: httpx.AsyncClient | None = None
+        self._jobs_client: httpx.AsyncClient | None = None
+        self._jobs_probe_backoff_until: float = 0.0
+        self._jobs_detected: bool = False
 
         self._seeded_history = False
         self._hist_tok_s: deque[float] = deque(maxlen=MAX_HISTORY_POINTS)
@@ -125,6 +133,8 @@ class StrataPoller:
             gpu_agent_url=cfg.gpu_agent,
             api_key=cfg.resolve_api_key(),
             gpu_agent_token=cfg.resolve_gpu_agent_token(),
+            jobs_url=cfg.jobs_url,
+            jobs_token=cfg.resolve_jobs_token(),
         )
 
     async def __aenter__(self) -> StrataPoller:
@@ -162,6 +172,22 @@ class StrataPoller:
             )
         return self._gpu_client
 
+    def _ensure_jobs_client(self) -> httpx.AsyncClient | None:
+        if not self.jobs_url:
+            return None
+        if self._jobs_client is None:
+            headers = {}
+            tok = self.jobs_token or self.api_key
+            if tok:
+                headers["Authorization"] = f"Bearer {tok}"
+            self._jobs_client = httpx.AsyncClient(
+                base_url=self.jobs_url,
+                headers=headers,
+                timeout=httpx.Timeout(min(self.timeout, 1.5)),
+                limits=httpx.Limits(max_connections=4, max_keepalive_connections=2),
+            )
+        return self._jobs_client
+
     async def close(self) -> None:
         if self._client is not None:
             await self._client.aclose()
@@ -169,6 +195,9 @@ class StrataPoller:
         if self._gpu_client is not None:
             await self._gpu_client.aclose()
             self._gpu_client = None
+        if self._jobs_client is not None:
+            await self._jobs_client.aclose()
+            self._jobs_client = None
 
     async def _fetch_json(self, path: str) -> tuple[Any | None, str | None]:
         client = self._ensure_client()
@@ -224,6 +253,49 @@ class StrataPoller:
         except (httpx.HTTPError, ValueError):
             return None
         return None
+
+    async def _fetch_jobs(self) -> tuple[list[JobRecord], bool]:
+        """Fetch active & recent jobs from explicit jobs_url or auto-detected /_strata/jobs."""
+        now_mono = time.monotonic()
+        client: httpx.AsyncClient
+        headers: dict[str, str] | None = None
+        if self.jobs_url:
+            jobs_client = self._ensure_jobs_client()
+            if jobs_client is None:
+                return [], False
+            client = jobs_client
+        else:
+            if not self._jobs_detected and now_mono < self._jobs_probe_backoff_until:
+                return [], False
+            client = self._ensure_client()
+            if self.jobs_token and self.jobs_token != self.api_key:
+                headers = {"Authorization": f"Bearer {self.jobs_token}"}
+
+        try:
+            resp = await client.get("/_strata/jobs", headers=headers)
+            resp.raise_for_status()
+            data = resp.json()
+            if isinstance(data, dict) and data.get("service") == "strata-job-proxy":
+                self._jobs_detected = True
+                self._jobs_probe_backoff_until = 0.0
+                active = [
+                    JobRecord.from_dict(item)
+                    for item in (data.get("active") or [])
+                    if isinstance(item, dict)
+                ]
+                recent = [
+                    JobRecord.from_dict(item)
+                    for item in (data.get("recent") or [])
+                    if isinstance(item, dict)
+                ]
+                return active + recent, True
+        except (httpx.HTTPError, ValueError):
+            pass
+
+        if not self.jobs_url:
+            self._jobs_detected = False
+            self._jobs_probe_backoff_until = now_mono + self.meta_ttl_s
+        return [], False
 
     async def _collect_hardware(self) -> tuple[SysfsGpuInfo | None, str]:
         if self.gpu_agent_url:
@@ -295,8 +367,15 @@ class StrataPoller:
         # If auto-detection guessed wrong or server switched engines while disconnected, retry detection
         if not snap.connected:
             self._meta_cache.clear()
+            self._jobs_detected = False
+            self._jobs_probe_backoff_until = 0.0
             if self.configured_backend == "auto":
                 self.resolved_backend = None
+        else:
+            jobs, jobs_ok = await self._fetch_jobs()
+            if jobs_ok:
+                snap.jobs = jobs
+                snap.capabilities.add("jobs")
 
         self._attach_buffers(snap)
         return snap

@@ -194,6 +194,85 @@ class CompletedRequest:
 
 
 @dataclass
+class JobRecord:
+    """Per-request job metadata captured by strata-job-proxy."""
+
+    id: str
+    state: str  # "running" | "done" | "error" | "cancelled"
+    method: str = "POST"
+    path: str = ""
+    started_at: float = 0.0
+    finished_at: float | None = None
+    duration_s: float | None = None
+    first_byte_s: float | None = None
+    client_ip: str | None = None
+    client_host: str | None = None
+    client_user: str | None = None
+    user_agent: str | None = None
+    model: str | None = None
+    stream: bool = False
+    prompt_preview: str | None = None
+    status_code: int | None = None
+    finish_reason: str | None = None
+    prompt_tokens: int | None = None
+    reused_tokens: int | None = None
+    output_tokens: int | None = None
+    decode_tok_s: float | None = None
+    bytes_in: int = 0
+    bytes_out: int = 0
+    error: str | None = None
+
+    @property
+    def client_label(self) -> str:
+        if self.client_host:
+            return self.client_host
+        if self.client_ip:
+            return self.client_ip
+        return "—"
+
+    @property
+    def reuse_pct(self) -> float | None:
+        if self.prompt_tokens and self.prompt_tokens > 0 and self.reused_tokens is not None:
+            return min(100.0, (self.reused_tokens / self.prompt_tokens) * 100.0)
+        return None
+
+    @property
+    def short_ua(self) -> str:
+        if not self.user_agent:
+            return ""
+        return self.user_agent.split(" ", 1)[0][:24]
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> JobRecord:
+        return cls(
+            id=str(data.get("id") or "?"),
+            state=str(data.get("state") or "done"),
+            method=str(data.get("method") or "POST"),
+            path=str(data.get("path") or ""),
+            started_at=float(data.get("started_at") or 0.0),
+            finished_at=_opt_float(data.get("finished_at")),
+            duration_s=_opt_float(data.get("duration_s")),
+            first_byte_s=_opt_float(data.get("first_byte_s")),
+            client_ip=str(data["client_ip"]) if data.get("client_ip") else None,
+            client_host=str(data["client_host"]) if data.get("client_host") else None,
+            client_user=str(data["client_user"]) if data.get("client_user") else None,
+            user_agent=str(data["user_agent"]) if data.get("user_agent") else None,
+            model=str(data["model"]) if data.get("model") else None,
+            stream=bool(data.get("stream", False)),
+            prompt_preview=str(data["prompt_preview"]) if data.get("prompt_preview") else None,
+            status_code=_opt_int(data.get("status_code")),
+            finish_reason=str(data["finish_reason"]) if data.get("finish_reason") else None,
+            prompt_tokens=_opt_int(data.get("prompt_tokens")),
+            reused_tokens=_opt_int(data.get("reused_tokens")),
+            output_tokens=_opt_int(data.get("output_tokens")),
+            decode_tok_s=_opt_float(data.get("decode_tok_s")),
+            bytes_in=int(data.get("bytes_in") or 0),
+            bytes_out=int(data.get("bytes_out") or 0),
+            error=str(data["error"]) if data.get("error") else None,
+        )
+
+
+@dataclass
 class ActivityEvent:
     """An event from /v1/telemetry activity log."""
 
@@ -241,6 +320,7 @@ class StrataSnapshot:
     slots: list[SlotInfo] = field(default_factory=list)
     active_requests: list[ActiveRequest] = field(default_factory=list)
     completed_requests: list[CompletedRequest] = field(default_factory=list)
+    jobs: list[JobRecord] = field(default_factory=list)
     events: list[ActivityEvent] = field(default_factory=list)
 
     def has_cap(self, cap: str) -> bool:

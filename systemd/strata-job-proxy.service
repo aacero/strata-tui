@@ -1,0 +1,22 @@
+[Unit]
+Description=Strata Logging Reverse Proxy (per-job client & query telemetry)
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/src/strata-tui
+Environment=PYTHONPATH=%h/src/strata-tui/src
+# Adjust --listen and --upstream to match your host, then point tailscale serve at --listen.
+# Add --capture-prompts to record truncated query previews (off by default for privacy).
+# Add --jobs-token-file %h/.config/strata-tui/jobs.key to require Bearer auth on /_strata/jobs.
+ExecStart=/usr/bin/python3 -m strata_tui.proxy \
+  --listen 127.0.0.1:18081 \
+  --upstream http://127.0.0.1:8081
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

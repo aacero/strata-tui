@@ -33,6 +33,7 @@ from strata_tui.models import (
     fmt_duration,
     fmt_mib_auto,
 )
+from strata_tui.proxy import run_job_proxy
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -116,6 +117,54 @@ def _build_parser() -> argparse.ArgumentParser:
         "--agent-token-env",
         default=None,
         help="Optional env var holding Bearer token required by --gpu-agent",
+    )
+
+    proxy_grp = p.add_argument_group("job-proxy mode (logging reverse proxy for per-job metadata)")
+    proxy_grp.add_argument(
+        "--job-proxy",
+        action="store_true",
+        help="Run the transparent streaming logging proxy exposing /_strata/jobs",
+    )
+    proxy_grp.add_argument(
+        "--proxy-listen",
+        default="127.0.0.1:18081",
+        help="Listen HOST:PORT for --job-proxy (default: 127.0.0.1:18081)",
+    )
+    proxy_grp.add_argument(
+        "--proxy-upstream",
+        default="http://127.0.0.1:8081",
+        help="Upstream inference server URL for --job-proxy (default: http://127.0.0.1:8081)",
+    )
+    proxy_grp.add_argument(
+        "--capture-prompts",
+        action="store_true",
+        help="Capture truncated prompt/query previews in --job-proxy (default: off)",
+    )
+    proxy_grp.add_argument(
+        "--max-prompt-chars",
+        type=int,
+        default=240,
+        help="Max characters stored per prompt preview in --job-proxy (default: 240)",
+    )
+    proxy_grp.add_argument(
+        "--jobs-token-env",
+        default=None,
+        help="Optional env var holding Bearer token for /_strata/jobs",
+    )
+    proxy_grp.add_argument(
+        "--jobs-token-file",
+        default=None,
+        help="Optional file holding Bearer token for /_strata/jobs",
+    )
+    proxy_grp.add_argument(
+        "--no-tailscale-names",
+        action="store_true",
+        help="Disable IP->hostname lookup via `tailscale status --json` in --job-proxy",
+    )
+    proxy_grp.add_argument(
+        "--proxy-rdns",
+        action="store_true",
+        help="Enable reverse DNS fallback for client hostnames in --job-proxy",
     )
 
     p.add_argument(
@@ -280,6 +329,15 @@ def _print_single_once(snap: StrataSnapshot) -> int:
         "Session Totals",
         f"{int(tot.get('requests') or 0):,} reqs · {fmt_compact_int(tot.get('prompt_tokens'))} in · {fmt_compact_int(tot.get('output_tokens'))} out",
     )
+    if snap.jobs:
+        latest = snap.jobs[0]
+        parts = [f"{len(snap.jobs)} tracked"]
+        if latest.client_label != "—":
+            parts.append(f"last @{latest.client_label}")
+        if latest.prompt_preview:
+            q = latest.prompt_preview
+            parts.append(f'"{q[:48] + "…" if len(q) > 48 else q}"')
+        tbl.add_row("Jobs (proxy)", " · ".join(parts))
 
     console.print(
         Panel(
@@ -394,6 +452,19 @@ def main(argv: list[str] | None = None) -> None:
             host=args.agent_host,
             port=args.agent_port,
             token_env=args.agent_token_env,
+        )
+        return
+
+    if args.job_proxy:
+        run_job_proxy(
+            listen=args.proxy_listen,
+            upstream=args.proxy_upstream,
+            capture_prompts=args.capture_prompts,
+            max_prompt_chars=args.max_prompt_chars,
+            token_env=args.jobs_token_env,
+            token_file=args.jobs_token_file,
+            use_tailscale=not args.no_tailscale_names,
+            use_rdns=args.proxy_rdns,
         )
         return
 

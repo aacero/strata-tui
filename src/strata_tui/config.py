@@ -45,6 +45,9 @@ class ServerConfig:
     api_key_env: str | None = None
     api_key_file: str | None = None
     gpu_agent_token_env: str | None = None
+    jobs_url: str | None = None
+    jobs_token_env: str | None = None
+    jobs_token_file: str | None = None
     enable_sysfs: bool | None = None
 
     def resolve_api_key(self) -> str | None:
@@ -66,6 +69,20 @@ class ServerConfig:
             return None
         val = os.environ.get(self.gpu_agent_token_env, "").strip()
         return val or None
+
+    def resolve_jobs_token(self) -> str | None:
+        if self.jobs_token_env:
+            val = os.environ.get(self.jobs_token_env, "").strip()
+            if val:
+                return val
+        if self.jobs_token_file:
+            try:
+                val = Path(self.jobs_token_file).expanduser().read_text(encoding="utf-8").strip()
+                if val:
+                    return val
+            except OSError:
+                return None
+        return None
 
 
 @dataclass
@@ -115,6 +132,9 @@ def parse_server_spec(spec: str, *, disable_sysfs: bool = False) -> ServerConfig
     api_key_env: str | None = None
     api_key_file: str | None = None
     gpu_agent_token_env: str | None = None
+    jobs_url: str | None = None
+    jobs_token_env: str | None = None
+    jobs_token_file: str | None = None
 
     for extra in parts[1:]:
         if "=" not in extra:
@@ -132,6 +152,12 @@ def parse_server_spec(spec: str, *, disable_sysfs: bool = False) -> ServerConfig
             api_key_file = v
         elif k in ("gpu_token", "gpu_agent_token_env"):
             gpu_agent_token_env = v
+        elif k in ("jobs", "jobs_url"):
+            jobs_url = v
+        elif k in ("jobs_token", "jobs_token_env"):
+            jobs_token_env = v
+        elif k in ("jobs_token_file",):
+            jobs_token_file = v
         else:
             raise ValueError(f"Unknown --server option {k!r}")
 
@@ -143,6 +169,9 @@ def parse_server_spec(spec: str, *, disable_sysfs: bool = False) -> ServerConfig
         api_key_env=api_key_env,
         api_key_file=api_key_file,
         gpu_agent_token_env=gpu_agent_token_env,
+        jobs_url=jobs_url.rstrip("/") if jobs_url else None,
+        jobs_token_env=jobs_token_env,
+        jobs_token_file=jobs_token_file,
         enable_sysfs=False if disable_sysfs else None,
     )
 
@@ -164,6 +193,9 @@ def load_toml_config(path: Path, *, disable_sysfs: bool = False) -> AppConfig:
         gpu_agent = item.get("gpu_agent")
         if gpu_agent is not None:
             gpu_agent = str(gpu_agent).strip().rstrip("/") or None
+        jobs_url = item.get("jobs_url")
+        if jobs_url is not None:
+            jobs_url = str(jobs_url).strip().rstrip("/") or None
         sysfs_opt = item.get("sysfs")
         enable_sysfs: bool | None
         if disable_sysfs:
@@ -186,6 +218,13 @@ def load_toml_config(path: Path, *, disable_sysfs: bool = False) -> AppConfig:
                     str(item["gpu_agent_token_env"]).strip()
                     if item.get("gpu_agent_token_env")
                     else None
+                ),
+                jobs_url=jobs_url,
+                jobs_token_env=(
+                    str(item["jobs_token_env"]).strip() if item.get("jobs_token_env") else None
+                ),
+                jobs_token_file=(
+                    str(item["jobs_token_file"]).strip() if item.get("jobs_token_file") else None
                 ),
                 enable_sysfs=enable_sysfs,
             )

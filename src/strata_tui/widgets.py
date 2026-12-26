@@ -9,6 +9,7 @@ from textual.widgets import Sparkline, Static
 
 from strata_tui.models import (
     CompletedRequest,
+    JobRecord,
     SlotInfo,
     StrataSnapshot,
     fmt_backend_label,
@@ -1299,10 +1300,16 @@ class FleetActivityPanel(Static):
         out = Text()
         lines = 0
 
-        # Collect active nodes and recent completed requests first so server columns align
+        # Collect active jobs / nodes and recent completed entries first so server columns align
+        active_jobs: list[tuple[StrataSnapshot, JobRecord]] = []
         active_entries: list[tuple[StrataSnapshot, str, list[SlotInfo]]] = []
         for s in snapshots:
             if not s.connected:
+                continue
+            running_jobs = [j for j in s.jobs if j.state == "running"]
+            if running_jobs:
+                for j in running_jobs[:4]:
+                    active_jobs.append((s, j))
                 continue
             tail = (s.status.get("tail") or "").strip()
             state = str(s.live.get("state") or ("generating" if s.status.get("busy") else "idle")).lower()
@@ -1312,19 +1319,52 @@ class FleetActivityPanel(Static):
             running_slots = [sl for sl in s.slots if sl.is_processing] if s.slots else []
             active_entries.append((s, tail, running_slots))
 
-        recent_all: list[tuple[float, str, CompletedRequest]] = []
+        recent_all: list[tuple[float, str, CompletedRequest | JobRecord]] = []
         for s in snapshots:
-            for r in s.completed_requests[:50]:
-                recent_all.append((r.time, s.server_name, r))
+            done_jobs = [j for j in s.jobs if j.state != "running"]
+            if done_jobs and s.backend != "strata":
+                for j in done_jobs[:50]:
+                    recent_all.append((j.finished_at or j.started_at, s.server_name, j))
+            else:
+                for r in s.completed_requests[:50]:
+                    recent_all.append((r.time, s.server_name, r))
         recent_all.sort(key=lambda x: x[0], reverse=True)
         visible_recent = recent_all[:50]
 
-        visible_names = [s.server_name for s, _, _ in active_entries] + [
-            sname for _, sname, _ in visible_recent
-        ]
+        visible_names = (
+            [s.server_name for s, _ in active_jobs]
+            + [s.server_name for s, _, _ in active_entries]
+            + [sname for _, sname, _ in visible_recent]
+        )
         tag_w = max((len(n) + 2 for n in visible_names), default=0)
 
-        # Active tails or live slot activity from busy nodes
+        # Active jobs captured by strata-job-proxy (includes client + query preview)
+        for s, job in active_jobs:
+            tag = f"{f'[{s.server_name}]':<{tag_w}}  "
+            out.append(tag, style="bold #39c5cf")
+            timing_w = _append_timing(out, job.started_at, None, job.duration_s, active=True)
+            client = f"@{job.client_label}" if job.client_label != "—" else ""
+            meta = f"{client:<14} " if client else ""
+            out.append(meta, style="bold #a371f7")
+            out.append("RUN ", style="bold #3fb950")
+            if job.prompt_preview:
+                prefix_len = len(tag) + timing_w + len(meta) + 4
+                avail = (
+                    max(20, self.content_size.width - prefix_len)
+                    if self.content_size.width > 0
+                    else 60
+                )
+                snippet = job.prompt_preview
+                if len(snippet) > avail:
+                    snippet = snippet[: avail - 1] + "…"
+                out.append(f'"{snippet}"\n', style="#e6edf3")
+            elif job.model:
+                out.append(f"{job.model}\n", style="#c9d1d9")
+            else:
+                out.append(f"{job.path}\n", style="#c9d1d9")
+            lines += 1
+
+        # Active tails or live slot activity from busy nodes without proxy jobs
         for s, tail, running in active_entries:
             start_ts, elapsed_s = _active_timing(s)
             tag = f"{f'[{s.server_name}]':<{tag_w}}  "
@@ -1389,14 +1429,55 @@ class FleetActivityPanel(Static):
                 out.append((" · ".join(details) if details else "in progress…") + "\n", style="#e6edf3")
                 lines += 1
 
-        # Most recent completed requests across all nodes
+        # Most recent completed requests / proxied jobs across all nodes
         if visible_recent:
             if lines > 0:
                 out.append("\n")
-            for _, sname, req in visible_recent:
+            for _, sname, item in visible_recent:
+                tag = f"{f'[{sname}]':<{tag_w}}  "
+                if isinstance(item, JobRecord):
+                    out.append(tag, style="#58a6ff")
+                    timing_w = _append_timing(
+                        out, item.started_at, item.finished_at, item.duration_s, active=False
+                    )
+                    client_s = f"@{item.client_label}" if item.client_label != "—" else "—"
+                    client_col = f"{client_s[:16]:<16} "
+                    out.append(client_col, style="#a371f7")
+                    status_label = item.finish_reason or (
+                        str(item.status_code) if item.status_code else item.state
+                    )
+                    st_style = "#3fb950" if item.state == "done" else "#f85149"
+                    st_col = f"{status_label[:6]:<6} "
+                    out.append(st_col, style=st_style)
+                    tok_parts = []
+                    if item.prompt_tokens is not None or item.output_tokens is not None:
+                        p_s = f"{item.prompt_tokens:,}" if item.prompt_tokens is not None else "—"
+                        o_s = f"{item.output_tokens:,}" if item.output_tokens is not None else "—"
+                        tok_parts.append(f"in {p_s} → out {o_s}")
+                    if item.decode_tok_s:
+                        tok_parts.append(f"{item.decode_tok_s:.1f} t/s")
+                    summary = " · ".join(tok_parts)
+                    if summary:
+                        out.append(summary, style="#c9d1d9")
+                    if item.prompt_preview:
+                        used_w = len(tag) + timing_w + len(client_col) + len(st_col) + len(summary) + 3
+                        avail = (
+                            max(12, self.content_size.width - used_w)
+                            if self.content_size.width > 0
+                            else 40
+                        )
+                        if avail >= 12:
+                            snippet = item.prompt_preview
+                            if len(snippet) > avail:
+                                snippet = snippet[: avail - 1] + "…"
+                            out.append(f'  "{snippet}"', style="#8b949e")
+                    out.append("\n")
+                    lines += 1
+                    continue
+
+                req = item
                 dec = f"{req.decode_tok_s:.1f} t/s" if req.decode_tok_s else "—"
                 draft = f"draft {req.draft_accept_pct:.0f}%" if req.draft_accept_pct is not None else ""
-                tag = f"{f'[{sname}]':<{tag_w}}  "
                 out.append(tag, style="#58a6ff")
                 _append_timing(out, req.started_at, req.time, req.duration_s, active=False)
                 out.append(f"{req.id[:8]:<8} ", style="#8b949e")

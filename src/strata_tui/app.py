@@ -18,6 +18,7 @@ from strata_tui.modals import EventsModal, HelpModal, RequestDetailModal
 from strata_tui.models import (
     ActiveRequest,
     CompletedRequest,
+    JobRecord,
     StrataSnapshot,
     fmt_age,
     fmt_backend_label,
@@ -117,7 +118,7 @@ class StrataDashboardApp(App[None]):
         # selected_index: None = Fleet Overview (multi-server), int = index into _servers
         self._selected: int | None = None if len(self._servers) > 1 else 0
         self._snapshots: list[StrataSnapshot] = []
-        self._row_map: dict[str, CompletedRequest | ActiveRequest] = {}
+        self._row_map: dict[str, CompletedRequest | ActiveRequest | JobRecord] = {}
 
     @property
     def _is_multi(self) -> bool:
@@ -197,6 +198,7 @@ class StrataDashboardApp(App[None]):
             "ID",
             "Age",
             "State",
+            "Client",
             "Prompt",
             "Reuse",
             "Out",
@@ -437,13 +439,71 @@ class StrataDashboardApp(App[None]):
         self._row_map.clear()
 
         now = snap.sampled_at
+        use_jobs = bool(snap.jobs) and (
+            snap.backend != "strata" or (not snap.active_requests and not snap.completed_requests)
+        )
+        keys_in_order: list[str] = []
+
+        if use_jobs:
+            active_jobs = [j for j in snap.jobs if j.state == "running"]
+            done_jobs = [j for j in snap.jobs if j.state != "running"]
+            req_box.border_title = (
+                f"Requests (proxy) — {len(active_jobs)} active · {len(done_jobs)} recent (Enter for detail)"
+            )
+            for job in snap.jobs[:100]:
+                key = f"job:{job.id}"
+                self._row_map[key] = job
+                keys_in_order.append(key)
+
+                if job.state == "running":
+                    state_txt = Text("▶ RUN", style="bold #3fb950")
+                elif job.state == "done":
+                    state_txt = Text(job.finish_reason or "done", style="#3fb950")
+                elif job.state == "cancelled":
+                    state_txt = Text("cancel", style="#d29922")
+                else:
+                    label = str(job.status_code) if job.status_code else "error"
+                    state_txt = Text(label, style="#f85149")
+
+                age_ref = job.finished_at or job.started_at
+                client_txt = Text(job.client_label[:16], style="#a371f7" if job.client_label != "—" else "#6e7681")
+                prompt_s = f"{job.prompt_tokens:,}" if job.prompt_tokens is not None else "—"
+                reuse_s = f"{job.reuse_pct:.0f}%" if job.reuse_pct is not None else "—"
+                out_s = f"{job.output_tokens:,}" if job.output_tokens is not None else ("…" if job.state == "running" else "—")
+                ttft_s = f"{job.first_byte_s:.2f}s" if job.first_byte_s is not None else "—"
+                decode_txt = (
+                    Text(f"{job.decode_tok_s:.1f}", style="bold #39c5cf")
+                    if job.decode_tok_s is not None
+                    else Text("—", style="#6e7681")
+                )
+                dur_s = fmt_duration(job.duration_s if job.duration_s is not None else (now - job.started_at))
+
+                table.add_row(
+                    Text(job.id[:10], style="bold #58a6ff" if job.state == "running" else "#c9d1d9"),
+                    fmt_age(age_ref, now),
+                    state_txt,
+                    client_txt,
+                    prompt_s,
+                    reuse_s,
+                    out_s,
+                    ttft_s,
+                    "—",
+                    decode_txt,
+                    "—",
+                    dur_s,
+                    key=key,
+                )
+
+            if selected_key and selected_key in keys_in_order:
+                idx = keys_in_order.index(selected_key)
+                table.move_cursor(row=idx)
+            return
+
         active_count = len(snap.active_requests)
         completed_count = len(snap.completed_requests)
         req_box.border_title = (
             f"Requests — {active_count} active/queued · {completed_count} recent (Enter for detail)"
         )
-
-        keys_in_order: list[str] = []
 
         for req in snap.active_requests:
             key = f"active:{req.id}"
@@ -490,6 +550,7 @@ class StrataDashboardApp(App[None]):
                 Text(req.id[:10], style="bold #58a6ff"),
                 fmt_age(age_ref, now),
                 state_txt,
+                Text("—", style="#6e7681"),
                 prompt,
                 reuse,
                 out_tok,
@@ -529,6 +590,7 @@ class StrataDashboardApp(App[None]):
                 Text(req.id[:10], style="#c9d1d9"),
                 fmt_age(req.time, now),
                 Text(finish, style=finish_style),
+                Text("—", style="#6e7681"),
                 f"{req.prompt_tokens:,}",
                 reuse,
                 f"{req.output_tokens:,}",

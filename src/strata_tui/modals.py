@@ -14,6 +14,7 @@ from strata_tui.models import (
     ActiveRequest,
     ActivityEvent,
     CompletedRequest,
+    JobRecord,
     fmt_clock,
     fmt_duration,
 )
@@ -23,8 +24,16 @@ def _fmt_ts(ts: float | None) -> str:
     return fmt_clock(ts)
 
 
+def _fmt_bytes_short(n: int) -> str:
+    if n >= 1024 * 1024:
+        return f"{n / (1024 * 1024):.1f} MiB"
+    if n >= 1024:
+        return f"{n / 1024:.1f} KiB"
+    return f"{n} B"
+
+
 class RequestDetailModal(ModalScreen[None]):
-    """Displays full telemetry breakdown for a single completed or active request."""
+    """Displays full telemetry breakdown for a single completed, active, or proxied job."""
 
     BINDINGS = [
         Binding("escape", "dismiss", "Close"),
@@ -32,7 +41,7 @@ class RequestDetailModal(ModalScreen[None]):
         Binding("enter", "dismiss", "Close"),
     ]
 
-    def __init__(self, req: CompletedRequest | ActiveRequest) -> None:
+    def __init__(self, req: CompletedRequest | ActiveRequest | JobRecord) -> None:
         super().__init__()
         self._req = req
 
@@ -44,6 +53,48 @@ class RequestDetailModal(ModalScreen[None]):
     def _render_body(self) -> Text:
         req = self._req
         out = Text()
+
+        if isinstance(req, JobRecord):
+            out.append(f"Job Detail  {req.id}\n\n", style="bold #58a6ff")
+            reuse_str = (
+                f"{req.reused_tokens:,} ({req.reuse_pct:.1f}%)"
+                if req.reuse_pct is not None and req.reused_tokens is not None
+                else (f"{req.reused_tokens:,}" if req.reused_tokens is not None else "—")
+            )
+            client_str = req.client_host or "—"
+            if req.client_ip and req.client_ip != req.client_host:
+                client_str = f"{client_str} ({req.client_ip})" if req.client_host else req.client_ip
+            rows = [
+                ("State", req.state.upper()),
+                ("Client Machine", client_str),
+                ("Client User", req.client_user or "—"),
+                ("User-Agent", req.user_agent or "—"),
+                ("Endpoint", f"{req.method} {req.path}" if req.path else "—"),
+                ("Model", req.model or "—"),
+                ("HTTP Status", str(req.status_code) if req.status_code is not None else "—"),
+                ("Streaming", "yes" if req.stream else "no"),
+                ("Started At", _fmt_ts(req.started_at)),
+                ("Finished At", _fmt_ts(req.finished_at)),
+                ("Duration", fmt_duration(req.duration_s)),
+                ("TTFT (1st byte)", f"{req.first_byte_s:.3f}s" if req.first_byte_s is not None else "—"),
+                ("Finish Reason", req.finish_reason or "—"),
+                ("Prompt Tokens", f"{req.prompt_tokens:,}" if req.prompt_tokens is not None else "—"),
+                ("Prompt Reused (KV)", reuse_str),
+                ("Output Tokens", f"{req.output_tokens:,}" if req.output_tokens is not None else "—"),
+                ("Decode Speed", f"{req.decode_tok_s:.1f} tok/s" if req.decode_tok_s is not None else "—"),
+                ("Bytes In / Out", f"{_fmt_bytes_short(req.bytes_in)}  /  {_fmt_bytes_short(req.bytes_out)}"),
+            ]
+            if req.error:
+                rows.append(("Error", req.error))
+            for label, val in rows:
+                out.append(f"{label:<24}", style="#8b949e")
+                out.append(f"{val}\n", style="#f85149" if label == "Error" else "#e6edf3")
+            out.append("\nQuery Preview\n", style="bold #58a6ff")
+            if req.prompt_preview:
+                out.append(req.prompt_preview + "\n", style="#e6edf3")
+            else:
+                out.append("(not captured — start proxy with --capture-prompts)\n", style="italic #6e7681")
+            return out
 
         if isinstance(req, ActiveRequest):
             out.append(f"Active Request  {req.id}\n\n", style="bold #58a6ff")
@@ -194,7 +245,8 @@ class HelpModal(ModalScreen[None]):
         out.append(
             "  • Backends (auto-detected): Strata (/metrics, /status, /v1/telemetry),\n"
             "    llama.cpp (/props, /slots, /metrics), vLLM/SGLang (/metrics), Ollama (/api/ps)\n"
-            "  • Host & GPU telemetry: AMDGPU sysfs, NVIDIA SMI, Linux /proc, or --gpu-agent\n",
+            "  • Host & GPU telemetry: AMDGPU sysfs, NVIDIA SMI, Linux /proc, or --gpu-agent\n"
+            "  • Per-job client/query info: optional --job-proxy exposing /_strata/jobs\n",
             style="#8b949e",
         )
         with Vertical(classes="modal-box"):
